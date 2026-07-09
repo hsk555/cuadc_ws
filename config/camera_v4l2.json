@@ -1,0 +1,171 @@
+{
+  "saved_at": "2026-07-01T15:26:31.046250",
+  "device": "/dev/video0",
+  "params": {
+    "brightness": {
+      "label": "亮度 Brightness",
+      "v4l2_name": "brightness",
+      "value": -24,
+      "default": 0,
+      "range": [
+        -64,
+        64
+      ],
+      "type": "int"
+    },
+    "contrast": {
+      "label": "对比度 Contrast",
+      "v4l2_name": "contrast",
+      "value": 0,
+      "default": 0,
+      "range": [
+        0,
+        95
+      ],
+      "type": "int"
+    },
+    "saturation": {
+      "label": "饱和度 Saturation",
+      "v4l2_name": "saturation",
+      "value": 70,
+      "default": 66,
+      "range": [
+        0,
+        255
+      ],
+      "type": "int"
+    },
+    "hue": {
+      "label": "色调 Hue",
+      "v4l2_name": "hue",
+      "value": 90,
+      "default": 90,
+      "range": [
+        0,
+        120
+      ],
+      "type": "int"
+    },
+    "white_balance_automatic": {
+      "label": "自动白平衡 AWB",
+      "v4l2_name": "white_balance_automatic",
+      "value": 0,
+      "default": 1,
+      "range": [
+        0,
+        1
+      ],
+      "type": "bool"
+    },
+    "white_balance_temperature": {
+      "label": "色温 White Balance (K)",
+      "v4l2_name": "white_balance_temperature",
+      "value": 6020,
+      "default": 4600,
+      "range": [
+        2800,
+        6500
+      ],
+      "type": "int"
+    },
+    "gamma": {
+      "label": "伽马 Gamma",
+      "v4l2_name": "gamma",
+      "value": 91,
+      "default": 100,
+      "range": [
+        64,
+        300
+      ],
+      "type": "int"
+    },
+    "gain": {
+      "label": "增益 Gain",
+      "v4l2_name": "gain",
+      "value": 0,
+      "default": 0,
+      "range": [
+        0,
+        1023
+      ],
+      "type": "int"
+    },
+    "power_line_frequency": {
+      "label": "电源频率 Power Line Freq",
+      "v4l2_name": "power_line_frequency",
+      "value": 1,
+      "default": 1,
+      "range": [
+        0,
+        2
+      ],
+      "type": "menu"
+    },
+    "sharpness": {
+      "label": "锐度 Sharpness",
+      "v4l2_name": "sharpness",
+      "value": 12515,
+      "default": 0,
+      "range": [
+        0,
+        65535
+      ],
+      "type": "int"
+    },
+    "backlight_compensation": {
+      "label": "背光补偿 Backlight",
+      "v4l2_name": "backlight_compensation",
+      "value": 0,
+      "default": 0,
+      "range": [
+        0,
+        4
+      ],
+      "type": "int"
+    },
+    "auto_exposure": {
+      "label": "自动曝光模式 AE Mode",
+      "v4l2_name": "auto_exposure",
+      "value": 3,
+      "default": 3,
+      "range": [
+        0,
+        3
+      ],
+      "type": "menu"
+    },
+    "exposure_time_absolute": {
+      "label": "曝光时间 Exposure (μs)",
+      "v4l2_name": "exposure_time_absolute",
+      "value": 145,
+      "default": 156,
+      "range": [
+        1,
+        10000
+      ],
+      "type": "int"
+    },
+    "focus_automatic_continuous": {
+      "label": "连续自动对焦 AF",
+      "v4l2_name": "focus_automatic_continuous",
+      "value": 1,
+      "default": 1,
+      "range": [
+        0,
+        1
+      ],
+      "type": "bool"
+    },
+    "focus_absolute": {
+      "label": "手动对焦 Focus",
+      "v4l2_name": "focus_absolute",
+      "value": 539,
+      "default": 0,
+      "range": [
+        0,
+        1023
+      ],
+      "type": "int"
+    }
+  }
+}
