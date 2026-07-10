@@ -305,15 +305,54 @@ class SearchState(BaseState):
             self.phase = "patrol"
             return ExecutionResult()
 
-        # 3) 到达桶上方 → 验证直径
-        dia_m = self._investigate_diameter
+        # 3) 到达桶上方 → 重新视觉检测，计算精确桶坐标 + 直径
+        fresh_pos = None
+        fresh_dia = -1.0
+        if self.pipeline is not None:
+            try:
+                alt = await interface.get_altitude()
+                frame = await capture_frame_async()
+                results = self.pipeline.process_frame(frame, alt_rel_m=alt)
+
+                drone_field = await self._drone_field_pos(interface)
+
+                for r in results:
+                    if not r["edge_success"]:
+                        continue
+                    circle = r["circle"]
+                    off_n, off_e = pixel_to_ned_offset(
+                        circle.cx_px, circle.cy_px, alt)
+                    bucket_pos = PositionNedYaw(
+                        drone_field.north_m + off_n,
+                        drone_field.east_m  + off_e,
+                        0.0, 0.0,
+                    )
+                    # 取距离 investigate_target 最近的桶
+                    if fresh_pos is None or _field_dist(bucket_pos, self._investigate_target) < _field_dist(fresh_pos, self._investigate_target):
+                        fresh_pos = bucket_pos
+                        fresh_dia = r["diameter_m"]
+            except Exception as e:
+                print(f"[搜索] investigate 视觉异常: {e}", flush=True)
+
+        if fresh_pos is not None:
+            dia_m = fresh_dia
+            actual_pos = fresh_pos
+            print(f"[搜索] 重新检测: 桶@field({actual_pos.north_m:.1f},{actual_pos.east_m:.1f}) "
+                  f"直径={dia_m*100:.1f}cm", flush=True)
+        else:
+            # 视觉失败，回退到 patrol 时的缓存
+            dia_m = self._investigate_diameter
+            actual_pos = self._investigate_target
+            print(f"[搜索] 视觉失败，回退到缓存位置", flush=True)
+
+        # 4) 验证直径
         ok = Visual_Check_R(dia_m) if dia_m > 0 else False
 
         if ok:
             # ---- 匹配成功 ----
             is_second_bottle = (self.P2 is not None)
 
-            self.P2 = self._investigate_target
+            self.P2 = actual_pos
             print(f"[搜索] 验证通过 → P2=({self.P2.north_m:.1f},{self.P2.east_m:.1f})",
                   flush=True)
 
@@ -330,7 +369,7 @@ class SearchState(BaseState):
 
         else:
             # ---- 不匹配 → 标记 P3, 飞回 P1 ----
-            self.P3 = self._investigate_target
+            self.P3 = actual_pos
             print(f"[搜索] 验证失败 → P3=({self.P3.north_m:.1f},{self.P3.east_m:.1f})",
                   flush=True)
 
