@@ -20,15 +20,18 @@ from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
 from states.search import SearchState
 from states.pid_velocity_control import PIDVelocityControlState
+from states.position_p_control import PositionPControllerState
 
 
 class MissionFSM:
     """栈式抢占任务状态机引擎。"""
 
-    def __init__(self, interface: PX4Interface, pid_test: bool = False):
+    def __init__(self, interface: PX4Interface,
+                 pid_test: bool = False, pc_test: bool = False):
         self.interface = interface
         self._stack: list[BaseState] = []
         self._pid_test = pid_test
+        self._pc_test = pc_test
 
         # 注册不健康回调
         interface._on_unhealthy = self._handle_unhealthy
@@ -44,12 +47,19 @@ class MissionFSM:
         所以构建顺序与执行顺序相反。
 
         --pid-test 模式: Hover → PID前飞5m → Hover → Land
-        正常模式:       Transit → Search → Land
+        --pc-test  模式: Hover → P位置控制前飞5m → Hover → Land
+        正常模式:         Transit → Search → Land
         """
         if self._pid_test:
             self._build_pid_test_mission()
+        elif self._pc_test:
+            self._build_pc_test_mission()
         else:
             self._build_normal_mission()
+
+    # ==================================================================
+    # PID 速度控制测试 (--pid-test)
+    # ==================================================================
 
     def _build_pid_test_mission(self):
         """PID 速度控制测试任务栈。
@@ -57,9 +67,9 @@ class MissionFSM:
         PID 增益设计 (针对 0.5m/s 限速):
           kp=0.25: 1m误差→0.25m/s — 巡航阶段 P 项不独自饱和(需>2m误差才到0.5)
                    让积分在更早阶段就开始积累
-          ki=0.12: 积分增长速度是之前的 2.4 倍，末段有足够推力闭合误差
+          ki=0.08: 积分增长速度适中，配合 dt-cap 防止过冲
           kd=0.08: 适度阻尼
-          max_i=0.35: 积分最多贡献 0.35m/s，为末段提供充分余量
+          max_i=0.22: 积分最多贡献 0.22m/s, 到达目标后残量小→过冲少
         """
         self._stack = [
             PrecisionLandState(timeout_s=30),
@@ -72,10 +82,40 @@ class MissionFSM:
                 kp=0.25, ki=0.08, kd=0.08,
                 max_i=0.22,
                 arrive_threshold=0.5,
-                timeout_s=60,  # 放宽超时，SITL 可能跑得比实时慢
+                timeout_s=60,
             ),
             HoverState(hover_time=3.0),
         ]
+
+    # ==================================================================
+    # P 位置控制测试 (--pc-test)
+    # ==================================================================
+
+    def _build_pc_test_mission(self):
+        """P 控制器位置修正测试任务栈。
+
+        控制链:
+          位置误差(m) × kp → 位置修正量 → PX4 set_position_ned()
+          → PX4 Position Controller (200Hz+) 自主完成飞行
+
+        kp=0.5: 每步只移动一半误差, 指数收敛, 无超调
+        """
+        self._stack = [
+            PrecisionLandState(timeout_s=30),
+            HoverState(hover_time=3.0),
+            PositionPControllerState(
+                target_n_m=5.0, target_e_m=0.0,  # 前飞 5m (场地前方)
+                kp=0.5,
+                use_pinhole=False,               # SITL 模式: 直接米制误差
+                arrive_threshold=0.5,
+                timeout_s=60,
+            ),
+            HoverState(hover_time=3.0),
+        ]
+
+    # ==================================================================
+    # 正常任务
+    # ==================================================================
 
     def _build_normal_mission(self):
         """正常任务栈。"""
