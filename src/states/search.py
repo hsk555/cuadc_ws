@@ -67,13 +67,15 @@ from config import (
     SEARCH_RECT_CENTER_N_M, SEARCH_RECT_CENTER_E_M,
 )
 from vision.camera import capture_frame_async
+from .align_precise import AlignPreciseState
+from .drop import DropState
+from .post_drop_nav import PostDropNavState
+from .recon import ReconState
 from vision.circle_detector import DEFAULT_CAMERA_MATRIX
-from vision.pipeline import VisionPipeline
 
 if TYPE_CHECKING:
     from interface import PX4Interface
 
-# 相机内参
 _FX = float(DEFAULT_CAMERA_MATRIX[0, 0])
 _FY = float(DEFAULT_CAMERA_MATRIX[1, 1])
 _CX = float(DEFAULT_CAMERA_MATRIX[0, 2])
@@ -85,7 +87,7 @@ _SENTINEL = (-1234.0, -1234.0)
 
 
 # ---------------------------------------------------------------------------
-# 工具
+# 像素 → NED
 # ---------------------------------------------------------------------------
 
 def pixel_to_ned_offset(cx_px: float, cy_px: float, alt_rel_m: float,
@@ -114,6 +116,7 @@ def _field_dist(a: PositionNedYaw, b: PositionNedYaw) -> float:
 
 @dataclass
 class CylinderTarget:
+    """SearchState 检测目标，AlignState 通过 .ned_offset[0/1] 消费。"""
     ned_offset: Tuple[float, float]
     diameter_m: float
     conf: float
@@ -126,6 +129,7 @@ class CylinderTarget:
 # ---------------------------------------------------------------------------
 
 class SearchState(BaseState):
+    """矩形航线搜索 —— 消费系统层 YOLO+OpenCV 推理结果。"""
 
     def __init__(self, timeout_s: float = 120):
         super().__init__("Search", timeout_s)
@@ -162,6 +166,10 @@ class SearchState(BaseState):
         # ---- 锁定机头朝向: 顺时针旋转 90° (field 右方/E 方向) ----
         interface._yaw_override = interface.FIELD_YAW_DEG + 90.0
         print(f"[搜索] 锁定航向: {interface._yaw_override:.1f}°")
+        # ---- 启用系统层视觉 (YOLO + OpenCV) ----
+        interface.shared["vision_enabled"] = True
+        interface.shared["vision_mode"] = "yolo+opencv"
+        interface.shared["vision_source"] = self.name
 
         # ---- 复位两阶段状态 ----
         self.phase = "patrol"
@@ -189,14 +197,14 @@ class SearchState(BaseState):
 
         self._wp_index = 0
 
-        # ---- 启动位置飞行 ----
-        wp = self._rect_waypoints[0]
-        target = interface.field_to_ned(wp)
-        self._original_params = await interface.start_position_flight(
+        target = interface.field_to_ned(self._rect_waypoints[0])
+        self._original_vel_max = await interface.start_position_flight(
             target, SEARCH_SPEED_MPS)
 
-        print(f"[搜索] 矩形航线开始 {len(self._rect_waypoints)} 航点 "
-              f"@{SEARCH_SPEED_MPS:.1f}m/s", flush=True)
+        print(f"[搜索] 矩形航线, {len(self._rect_waypoints)} 航点, "
+              f"高度 {CRUISE_ALTITUDE_M:.1f}m, 速度 {SEARCH_SPEED_MPS:.1f} m/s",
+              flush=True)
+        self._debug_t0 = __import__("time").monotonic()
 
     async def execute(self, interface: "PX4Interface"):
         if self.is_timed_out():

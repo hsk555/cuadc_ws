@@ -45,17 +45,34 @@ class HealthStatus:
 
     @property
     def is_healthy(self) -> bool:
-        from config import BATTERY_LOW_THRESHOLD_PCT, GPS_FIX_MIN
+        from config import GPS_FIX_MIN
 
-        return (
-            self.is_connected
-            and self.is_armed
-            and self.is_global_position_ok
-            and self.is_home_position_ok
-            and self.battery_pct > BATTERY_LOW_THRESHOLD_PCT
-            and self.estimator_flags_ok
-            and self.gps_fix_type >= GPS_FIX_MIN
-        )
+        return all(self._health_checks(GPS_FIX_MIN).values())
+
+    def _health_checks(self, gps_fix_min: int) -> dict:
+        """返回各健康检查项的逐项结果 {项名: bool}。不含电池检查。"""
+        return {
+            "connected":   self.is_connected,
+            "armed":       self.is_armed,
+            "gps_ok":      self.is_global_position_ok,
+            "home_ok":     self.is_home_position_ok,
+            "estimator":    self.estimator_flags_ok,
+            "gps_fix":     self.gps_fix_type >= gps_fix_min,
+        }
+
+    def health_detail(self) -> str:
+        """用于日志: 每个健康项的当前状态。"""
+        from config import GPS_FIX_MIN
+
+        checks = self._health_checks(GPS_FIX_MIN)
+        parts = []
+        for name, ok in checks.items():
+            mark = "✓" if ok else "✗"
+            parts.append(f"{mark}{name}")
+        # 附加上下文
+        parts.append(f"fix={self.gps_fix_type}")
+        parts.append(f"alt={self.altitude_m:.1f}m")
+        return " ".join(parts)
 
 
 class PX4Interface:
@@ -247,7 +264,7 @@ class PX4Interface:
                        （用于 RTL 着陆等 disarm 是正常终态的状态）。
         """
         import time as _time
-        from config import BATTERY_LOW_THRESHOLD_PCT, GPS_FIX_MIN
+        from config import GPS_FIX_MIN
 
         now = _time.monotonic()
         if not hasattr(self, "_last_guard_read"):
@@ -255,40 +272,49 @@ class PX4Interface:
         if not hasattr(self, "_cached_healthy"):
             self._cached_healthy = True
 
-        # 节流：实际 MAVSDK 读取仅约 2 Hz
+        # 节流：实际遥测刷新仅约 2 Hz
         if now - self._last_guard_read > 0.5:
             self._last_guard_read = now
-            try:
-                async for state in self.drone.core.connection_state():
-                    self.health.is_connected = state.is_connected
-                    break
-                async for armed in self.drone.telemetry.armed():
-                    self.health.is_armed = armed
-                    break
-                async for health in self.drone.telemetry.health():
-                    self.health.is_global_position_ok = health.is_global_position_ok
-                    self.health.is_home_position_ok = health.is_home_position_ok
-                    break
-                async for gps in self.drone.telemetry.gps_info():
-                    self.health.gps_fix_type = gps.fix_type.value
-                    break
-                async for battery in self.drone.telemetry.battery():
-                    self.health.battery_pct = battery.remaining_percent
-                    break
-                async for pos in self.drone.telemetry.position():
-                    self.health.altitude_m = pos.relative_altitude_m
-                    break
-            except Exception as e:
-                print(f"[调试] global_guard_check 读取错误: {e}")
-                get_logger().log_message(
-                    "debug", f"global_guard_check 读取错误: {e}", "fail")
+
+            # 优先使用 TelemetryReader 后台缓存 (O(1), 无阻塞)
+            tel_reader = self.shared.get("tel_reader")
+            if tel_reader is not None:
+                try:
+                    from telemetry_reader import update_health_from_snapshot
+                    snap = tel_reader.snapshot()
+                    if snap:
+                        update_health_from_snapshot(snap, self.health)
+                except Exception as e:
+                    print(f"[调试] TelReader 健康更新失败: {e}")
+            else:
+                # 回退: 逐条 async-for 读取 (SITL 或无 TelemetryReader)
+                try:
+                    async for state in self.drone.core.connection_state():
+                        self.health.is_connected = state.is_connected
+                        break
+                    async for armed in self.drone.telemetry.armed():
+                        self.health.is_armed = armed
+                        break
+                    async for health in self.drone.telemetry.health():
+                        self.health.is_global_position_ok = health.is_global_position_ok
+                        self.health.is_home_position_ok = health.is_home_position_ok
+                        break
+                    async for gps in self.drone.telemetry.gps_info():
+                        self.health.gps_fix_type = gps.fix_type.value
+                        break
+                    async for pos in self.drone.telemetry.position():
+                        self.health.altitude_m = pos.relative_altitude_m
+                        break
+                except Exception as e:
+                    print(f"[调试] global_guard_check 读取错误: {e}")
+                    get_logger().log_message(
+                        "debug", f"global_guard_check 读取错误: {e}", "fail")
 
             if allow_disarmed:
                 self._cached_healthy = (
                     self.health.is_connected
                     and self.health.is_global_position_ok
                     and self.health.is_home_position_ok
-                    and self.health.battery_pct > BATTERY_LOW_THRESHOLD_PCT
                     and self.health.estimator_flags_ok
                     and self.health.gps_fix_type >= GPS_FIX_MIN
                 )
