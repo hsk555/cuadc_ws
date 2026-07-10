@@ -19,14 +19,16 @@ from states.transit import TransitState
 from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
 from states.search import SearchState
+from states.pid_velocity_control import PIDVelocityControlState
 
 
 class MissionFSM:
     """栈式抢占任务状态机引擎。"""
 
-    def __init__(self, interface: PX4Interface):
+    def __init__(self, interface: PX4Interface, pid_test: bool = False):
         self.interface = interface
         self._stack: list[BaseState] = []
+        self._pid_test = pid_test
 
         # 注册不健康回调
         interface._on_unhealthy = self._handle_unhealthy
@@ -39,11 +41,47 @@ class MissionFSM:
         因此任务栈从 HoverState 开始（稳定悬停后执行后续任务）。
 
         栈顶（list[-1]）先执行，完成弹出后下一层接管。
-        所以构建顺序与执行顺序相反
+        所以构建顺序与执行顺序相反。
+
+        --pid-test 模式: Hover → PID前飞5m → Hover → Land
+        正常模式:       Transit → Search → Land
+        """
+        if self._pid_test:
+            self._build_pid_test_mission()
+        else:
+            self._build_normal_mission()
+
+    def _build_pid_test_mission(self):
+        """PID 速度控制测试任务栈。
+
+        PID 增益设计 (针对 0.5m/s 限速):
+          kp=0.25: 1m误差→0.25m/s — 巡航阶段 P 项不独自饱和(需>2m误差才到0.5)
+                   让积分在更早阶段就开始积累
+          ki=0.12: 积分增长速度是之前的 2.4 倍，末段有足够推力闭合误差
+          kd=0.08: 适度阻尼
+          max_i=0.35: 积分最多贡献 0.35m/s，为末段提供充分余量
         """
         self._stack = [
             PrecisionLandState(timeout_s=30),
-            SearchState(timeout_s=60),                             
+            HoverState(hover_time=3.0),
+            PIDVelocityControlState(
+                target=PositionNedYaw(
+                    5.0, 0.0, -CRUISE_ALTITUDE_M, 0.0   # 前飞 5m (场地前方)
+                ),
+                speed_limit=0.5,
+                kp=0.25, ki=0.08, kd=0.08,
+                max_i=0.22,
+                arrive_threshold=0.5,
+                timeout_s=60,  # 放宽超时，SITL 可能跑得比实时慢
+            ),
+            HoverState(hover_time=3.0),
+        ]
+
+    def _build_normal_mission(self):
+        """正常任务栈。"""
+        self._stack = [
+            PrecisionLandState(timeout_s=30),
+            SearchState(timeout_s=60),
             TransitState(
                 target=PositionNedYaw(
                     31.0, 0.0, -CRUISE_ALTITUDE_M, 0.0   # 场地坐标 → field_to_ned 旋转后发送
