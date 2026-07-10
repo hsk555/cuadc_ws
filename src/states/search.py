@@ -22,8 +22,14 @@ from typing import Tuple, TYPE_CHECKING
 
 from mavsdk.offboard import PositionNedYaw
 
+from mavsdk.offboard import PositionNedYaw
+
 from .base_state import BaseState, ExecutionResult
 from .align import AlignState
+from .align_precise import AlignPreciseState
+from .drop import DropState
+from .post_drop_nav import PostDropNavState
+from .recon import ReconState
 from config import (CRUISE_ALTITUDE_M, ARRIVAL_THRESHOLD_M,
                     EPSILON_DIAMETER_CM,
                     SEARCH_SPEED_MPS,
@@ -55,7 +61,10 @@ def pixel_to_ned_offset(cx_px: float, cy_px: float, alt_rel_m: float,
         return (0.0, 0.0)
     dx = cx_px - cx
     dy = cy_px - cy
+    dx = cx_px - cx
+    dy = cy_px - cy
     east_m = dx * z_c / fx
+    north_m = -dy * z_c / fy
     north_m = -dy * z_c / fy
     return (north_m, east_m)
 
@@ -176,6 +185,7 @@ class SearchState(BaseState):
 
         if not arrived:
             return ExecutionResult()
+            return ExecutionResult()
 
         self._wp_index = (self._wp_index + 1) % len(self._rect_waypoints)
         target = interface.field_to_ned(self._rect_waypoints[self._wp_index])
@@ -190,6 +200,7 @@ class SearchState(BaseState):
         await super().exit(interface)
 
     # ------------------------------------------------------------------
+    # 航点飞行
     # 航点飞行
     # ------------------------------------------------------------------
 

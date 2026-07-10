@@ -24,7 +24,6 @@ from config import (CRUISE_ALTITUDE_M, FSM_LOOP_HZ, MAX_STACK_DEPTH,
                     VISION_DETECT_FRAME_LAG_WARN)
 from logger_manager import get_logger
 from states.base_state import BaseState
-from states.hover import HoverState
 from states.transit import TransitState
 from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
