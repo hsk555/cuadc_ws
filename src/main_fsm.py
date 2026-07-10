@@ -31,20 +31,14 @@ from states.land import PrecisionLandState
 from states.search import SearchState
 from states.search_video_cap import SearchVideoCapState
 from states.recon import ReconState
-from states.hover import HoverState
-from states.pid_velocity_control import PIDVelocityControlState
-from states.position_p_control import PositionPControllerState
 
 
 class MissionFSM:
     """栈式抢占任务状态机引擎 (内置系统层视觉管线)。"""
 
-    def __init__(self, interface: PX4Interface,
-                 pid_test: bool = False, pc_test: bool = False):
+    def __init__(self, interface: PX4Interface):
         self.interface = interface
         self._stack: list[BaseState] = []
-        self._pid_test = pid_test
-        self._pc_test = pc_test
 
         # 注册不健康回调
         interface._on_unhealthy = self._handle_unhealthy
@@ -58,80 +52,7 @@ class MissionFSM:
 
         栈顶（list[-1]）先执行，完成弹出后下一层接管。
         所以构建顺序与执行顺序相反。
-
-        --pid-test 模式: Hover → PID前飞5m → Hover → Land
-        --pc-test  模式: Hover → P位置控制前飞5m → Hover → Land
-        正常模式:         Transit → Search → Land
         """
-        if self._pid_test:
-            self._build_pid_test_mission()
-        elif self._pc_test:
-            self._build_pc_test_mission()
-        else:
-            self._build_normal_mission()
-
-    # ==================================================================
-    # PID 速度控制测试 (--pid-test)
-    # ==================================================================
-
-    def _build_pid_test_mission(self):
-        """PID 速度控制测试任务栈。
-
-        PID 增益设计 (针对 0.5m/s 限速):
-          kp=0.25: 1m误差→0.25m/s — 巡航阶段 P 项不独自饱和(需>2m误差才到0.5)
-                   让积分在更早阶段就开始积累
-          ki=0.08: 积分增长速度适中，配合 dt-cap 防止过冲
-          kd=0.08: 适度阻尼
-          max_i=0.22: 积分最多贡献 0.22m/s, 到达目标后残量小→过冲少
-        """
-        self._stack = [
-            PrecisionLandState(timeout_s=30),
-            HoverState(hover_time=3.0),
-            PIDVelocityControlState(
-                target=PositionNedYaw(
-                    5.0, 0.0, -CRUISE_ALTITUDE_M, 0.0   # 前飞 5m (场地前方)
-                ),
-                speed_limit=0.5,
-                kp=0.25, ki=0.08, kd=0.08,
-                max_i=0.22,
-                arrive_threshold=0.5,
-                timeout_s=60,
-            ),
-            HoverState(hover_time=3.0),
-        ]
-
-    # ==================================================================
-    # P 位置控制测试 (--pc-test)
-    # ==================================================================
-
-    def _build_pc_test_mission(self):
-        """P 控制器位置修正测试任务栈。
-
-        控制链:
-          位置误差(m) × kp → 位置修正量 → PX4 set_position_ned()
-          → PX4 Position Controller (200Hz+) 自主完成飞行
-
-        kp=0.5: 每步只移动一半误差, 指数收敛, 无超调
-        """
-        self._stack = [
-            PrecisionLandState(timeout_s=30),
-            HoverState(hover_time=3.0),
-            PositionPControllerState(
-                target_n_m=5.0, target_e_m=0.0,  # 前飞 5m (场地前方)
-                kp=0.5,
-                use_pinhole=False,               # SITL 模式: 直接米制误差
-                arrive_threshold=0.5,
-                timeout_s=60,
-            ),
-            HoverState(hover_time=3.0),
-        ]
-
-    # ==================================================================
-    # 正常任务
-    # ==================================================================
-
-    def _build_normal_mission(self):
-        """正常任务栈。"""
         self._stack = [
             PrecisionLandState(timeout_s=30),
             SearchState(timeout_s=60),
@@ -267,41 +188,15 @@ class MissionFSM:
         rec = self.interface.shared.get("recorder")
 
         # ═══ 遥测日志 (CUADC 模式: 后台线程缓存 → O(1) 快照) ═══
-        if rec:
-            if tel_reader is not None:
-                try:
-                    from telemetry_reader import build_telem_row
-                    snap = tel_reader.snapshot()
-                    if snap:
-                        # 诊断: 前 5 次检查遥测是否为空数据
-                        if not getattr(self, "_tel_diag_count", 0):
-                            self._tel_diag_count = 0
-                            self._tel_diag_empty = 0
-                        self._tel_diag_count += 1
-                        telem = build_telem_row(snap)
-                        rec.tick_telem(telem)
-                        # 前 30 次每 10 次报告一次遥测状态
-                        if self._tel_diag_count <= 30 and self._tel_diag_count % 10 == 0:
-                            has_pos = snap.get("pos") is not None
-                            has_gps = snap.get("gps") is not None
-                            print(f"[系统层] 遥测第{self._tel_diag_count}次 "
-                                  f"pos={'✓' if has_pos else '✗'} "
-                                  f"gps={'✓' if has_gps else '✗'} "
-                                  f"keys={list(snap.keys())[:6]}...")
-                    else:
-                        self._tel_diag_empty = getattr(self, "_tel_diag_empty", 0) + 1
-                        if self._tel_diag_empty == 1:
-                            print("[系统层] ⚠ tel_reader.snapshot() 返回空数据, "
-                                  "TelemetryReader 可能未收到遥测")
-                except Exception as e:
-                    if not getattr(self, "_tel_err_count", 0):
-                        self._tel_err_count = 0
-                    self._tel_err_count += 1
-                    if self._tel_err_count <= 3:
-                        print(f"[系统层] ⚠ 遥测记录异常 ({type(e).__name__}): {e}")
-            elif not getattr(self, "_warned_no_tel", False):
-                print("[系统层] ⚠ TelemetryReader 未就绪, log.csv 不会记录遥测!")
-                self._warned_no_tel = True
+        if rec and tel_reader is not None:
+            try:
+                from telemetry_reader import build_telem_row
+                snap = tel_reader.snapshot()
+                if snap:
+                    telem = build_telem_row(snap)
+                    rec.tick_telem(telem)
+            except Exception:
+                pass
 
         # ═══ 视觉管线 ═══
         if vision_worker is None:

@@ -73,8 +73,6 @@ class PositionPControllerState(BaseState):
         self._target_ned: PositionNedYaw | None = None
         self._arrive_counter: int = 0
         self._cycle_count: int = 0
-        self._last_print_time: float = 0.0
-        self._debug_t0: float = 0.0
 
         # 视觉误差输入（由外部更新，如 vision pipeline）
         # 在 SITL 模式下，execute() 内部根据 target 自行计算
@@ -91,32 +89,12 @@ class PositionPControllerState(BaseState):
         self._target_ned = interface.field_to_ned(self._target_field)
         self._arrive_counter = 0
         self._cycle_count = 0
-        self._last_print_time = 0.0
-        self._debug_t0 = time.monotonic()
         self.log.clear()
 
         pos = await interface.get_position_ned()
         dx = self._target_ned.north_m - pos.north_m
         dy = self._target_ned.east_m - pos.east_m
         dist = math.hypot(dx, dy)
-
-        print(f"\n{'='*60}")
-        print(f"[P位置控制] 串联控制诊断")
-        print(f"  模式: {'针孔模型(实机)' if self._use_pinhole else '直接米制(SITL)'}")
-        print(f"  P 增益 kp = {self._kp}")
-        print(f"  FIELD_YAW_DEG = {interface.FIELD_YAW_DEG:.1f}°")
-        print(f"  目标 (场地): N={self._target_field.north_m:+.2f}  "
-              f"E={self._target_field.east_m:+.2f}")
-        print(f"  目标 (真北): N={self._target_ned.north_m:+.2f}  "
-              f"E={self._target_ned.east_m:+.2f}")
-        print(f"  当前位置:    N={pos.north_m:+.2f}  "
-              f"E={pos.east_m:+.2f}")
-        print(f"  初始误差:    dN={dx:+.2f}m  dE={dy:+.2f}m  "
-              f"距离={dist:.2f}m")
-        print(f"  相机参数:    fx={self._camera.fx:.1f}  "
-              f"fy={self._camera.fy:.1f}  "
-              f"obj_h={self._camera.object_height_m:.2f}m")
-        print(f"{'='*60}\n", flush=True)
 
         get_logger().log_message(
             "position_p_control",
@@ -193,31 +171,18 @@ class PositionPControllerState(BaseState):
 
         if self._arrive_counter >= self._arrive_cycles:
             self.is_completed = True
-            print(f"[P位置控制] 到达目标 (距离 {dist_m:.2f}m, "
-                  f"周期 {self._cycle_count})", flush=True)
             get_logger().log_message(
                 "position_p_control",
                 f"到达目标 距离{dist_m:.2f}m 周期{self._cycle_count}")
             return ExecutionResult(done=True)
 
-        # ---- 终端打印 (每 2s) ----
         self._cycle_count += 1
-        elapsed = time.monotonic() - self._debug_t0
-        if elapsed - self._last_print_time >= 2.0:
-            self._last_print_time = elapsed
-            print(f"[P pos ctrl cy={self._cycle_count} t+{elapsed:4.1f}s] "
-                  f"err=({dx_m:+.3f},{dy_m:+.3f}) dist={dist_m:.2f}  "
-                  f"kp×err=({correction_n:+.3f},{correction_e:+.3f})  "
-                  f"→ SP=({target.north_m:+.2f},{target.east_m:+.2f})",
-                  flush=True)
-
         return ExecutionResult()
 
     # ------------------------------------------------------------------
     async def exit(self, interface):
         # 无需特殊清理 — 位置 setpoint 已通过心跳维持
         # PX4 会继续保持在上次发送的位置
-        print(f"[P位置控制] 退出 (共 {self._cycle_count} 周期)", flush=True)
         get_logger().log_message(
             "position_p_control",
             f"退出 共{self._cycle_count}周期")

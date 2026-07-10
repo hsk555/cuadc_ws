@@ -73,7 +73,6 @@ class PIDVelocityControlState(BaseState):
         self._pid_east: PID | None = None
         self._arrive_counter: int = 0
         self._cycle_count: int = 0
-        self._last_print_time: float = 0.0   # 上次终端打印时间
         self._debug_t0: float = 0.0
 
         # 数据记录（用于事后分析）
@@ -103,7 +102,6 @@ class PIDVelocityControlState(BaseState):
         self._arrive_counter = 0
         self.log.clear()
         self._cycle_count = 0
-        self._last_print_time = 0.0
         self._debug_t0 = time.monotonic()
 
         pos = await interface.get_position_ned()
@@ -112,22 +110,7 @@ class PIDVelocityControlState(BaseState):
         dist = math.hypot(dx, dy)
         bearing = math.degrees(math.atan2(dy, dx))  # 目标方位角
 
-        # ---- 坐标调试输出 ----
-        print(f"\n{'='*60}")
-        print(f"[PID速度控制] 坐标诊断")
-        print(f"  FIELD_YAW_DEG = {interface.FIELD_YAW_DEG:.1f}°")
-        print(f"  目标 (场地):   N={self._target_field.north_m:+.2f}  "
-              f"E={self._target_field.east_m:+.2f}")
-        print(f"  目标 (真北):   N={self._target_ned.north_m:+.2f}  "
-              f"E={self._target_ned.east_m:+.2f}")
-        print(f"  当前位置(真北): N={pos.north_m:+.2f}  "
-              f"E={pos.east_m:+.2f}")
-        print(f"  水平误差:      dN={dx:+.2f}m  dE={dy:+.2f}m  "
-              f"距离={dist:.2f}m  方位={bearing:.0f}°")
-        print(f"  PID: kp={self._kp} ki={self._ki} kd={self._kd}  "
-              f"max_i={self._max_i} max_out={self._speed_limit}")
-        print(f"{'='*60}\n", flush=True)
-
+        # ---- 坐标诊断 (CSV 日志) ----
         get_logger().log_message(
             "pid_velocity_control",
             f"FIELD_YAW={interface.FIELD_YAW_DEG:.1f}° "
@@ -199,22 +182,6 @@ class PIDVelocityControlState(BaseState):
             f"I={self._pid_east.last_i:.3f} "
             f"D={self._pid_east.last_d:.3f})")
 
-        # 终端打印：按时间间隔（每 2 秒），而非周期计数
-        if elapsed - self._last_print_time >= 2.0:
-            self._last_print_time = elapsed
-            print(f"[PID cy={self._cycle_count} t+{elapsed:4.1f}s] "
-                  f"pos=({pos.north_m:+.2f},{pos.east_m:+.2f})  "
-                  f"err=({dx:+.3f},{dy:+.3f}) dist={dist:.2f}  "
-                  f"→ Vcmd=({vx:+.3f},{vy:+.3f}) m/s")
-            print(f"           "
-                  f"N轴 P={self._pid_north.last_p:+.3f} "
-                  f"I={self._pid_north.last_i:+.3f} "
-                  f"D={self._pid_north.last_d:+.3f}  |  "
-                  f"E轴 P={self._pid_east.last_p:+.3f} "
-                  f"I={self._pid_east.last_i:+.3f} "
-                  f"D={self._pid_east.last_d:+.3f}",
-                  flush=True)
-
         # 到达判据（连续 N 个周期在阈值内）
         if dist < self._arrive_threshold:
             self._arrive_counter += 1
@@ -223,7 +190,6 @@ class PIDVelocityControlState(BaseState):
 
         if self._arrive_counter >= self._arrive_cycles:
             self.is_completed = True
-            print(f"[PID速度控制] 到达目标 (距离 {dist:.2f}m)", flush=True)
             get_logger().log_message(
                 "pid_velocity_control",
                 f"到达目标 (距离 {dist:.2f}m)")
@@ -248,7 +214,6 @@ class PIDVelocityControlState(BaseState):
         # 清除速度 → 切回位置模式
         interface.clear_velocity()
 
-        print(f"[PID速度控制] 退出，已切回位置保持", flush=True)
         get_logger().log_message(
             "pid_velocity_control", "退出，已切回位置保持")
 
