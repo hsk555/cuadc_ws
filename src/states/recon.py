@@ -42,6 +42,10 @@ class ReconState(BaseState):
     async def enter(self, interface):
         await super().enter(interface)
 
+        # ---- 解除航向锁定, 恢复默认前方朝向 ----
+        interface._yaw_override = None
+        print(f"[侦察] 解除航向锁定, 恢复默认朝向 {interface.FIELD_YAW_DEG:.1f}°")
+
         fwd = RECON_FORWARD_M
         half = RECON_RIGHT_HALF
         alt = RECON_ALTITUDE

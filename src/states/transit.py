@@ -52,7 +52,7 @@ class TransitState(BaseState):
         # 状态（在 enter() 中初始化）
         self._target_ned = None
         self._total_dist = None
-        self._original_vel_max = None  # 原始 MPC_XY_VEL_MAX，退出时恢复
+        self._original_params = None  # 原始 PX4 限速参数，退出时恢复
         self._debug_counter = 0
         self._debug_t0 = 0.0
 
@@ -73,7 +73,7 @@ class TransitState(BaseState):
         )
 
         # ---- 启动 PX4 原生位置飞行（设置限速 + 发送航点 setpoint） ----
-        self._original_vel_max = await interface.start_position_flight(
+        self._original_params = await interface.start_position_flight(
             self._target_ned, self.speed)
 
         print(f"[巡航] 航点 setpoint: "
@@ -122,5 +122,5 @@ class TransitState(BaseState):
 
     async def exit(self, interface):
         """退出时恢复原始 MPC_XY_VEL_MAX。"""
-        await interface.restore_cruise_speed(self._original_vel_max)
+        await interface.restore_cruise_speed(self._original_params)
         await super().exit(interface)

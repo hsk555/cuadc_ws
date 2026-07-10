@@ -138,7 +138,7 @@ class SearchState(BaseState):
         super().__init__("Search", timeout_s)
         self._rect_waypoints: list[PositionNedYaw] = []
         self._wp_index = 0
-        self._original_vel_max: Optional[float] = None
+        self._original_params: Optional[dict] = None  # 原始 PX4 限速参数
 
         # 两阶段控制
         self.phase: str = "patrol"          # "patrol" | "investigate"
@@ -166,6 +166,10 @@ class SearchState(BaseState):
 
     async def enter(self, interface: "PX4Interface"):
         await super().enter(interface)
+
+        # ---- 锁定机头朝向: 顺时针旋转 90° (field 右方/E 方向) ----
+        interface._yaw_override = interface.FIELD_YAW_DEG + 90.0
+        print(f"[搜索] 锁定航向: {interface._yaw_override:.1f}°")
 
         # ---- 复位两阶段状态 ----
         self.phase = "patrol"
@@ -196,7 +200,7 @@ class SearchState(BaseState):
         # ---- 启动位置飞行 ----
         wp = self._rect_waypoints[0]
         target = interface.field_to_ned(wp.north_m, wp.east_m, -wp.down_m)
-        self._original_vel_max = await interface.start_position_flight(
+        self._original_params = await interface.start_position_flight(
             target, SEARCH_SPEED_MPS)
 
         print(f"[搜索] 矩形航线开始 {len(self._rect_waypoints)} 航点 "
@@ -213,7 +217,7 @@ class SearchState(BaseState):
             return await self._do_investigate(interface)
 
     async def exit(self, interface: "PX4Interface"):
-        await interface.restore_cruise_speed(self._original_vel_max)
+        await interface.restore_cruise_speed(self._original_params)
         await super().exit(interface)
 
     # ==================================================================

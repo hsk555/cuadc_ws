@@ -132,7 +132,7 @@ class AlignState(BaseState):
         sp = PositionNedYaw(
             self._enter_position.north_m + dn,
             self._enter_position.east_m + de,
-            -self._enter_alt, interface.FIELD_YAW_DEG)
+            -self._enter_alt, interface.get_yaw())
         interface.update_setpoint(sp)
 
         self._phase = "transit"
@@ -226,7 +226,7 @@ class AlignState(BaseState):
         sp = PositionNedYaw(
             self._enter_position.north_m + dn,
             self._enter_position.east_m + de,
-            -self._enter_alt, interface.FIELD_YAW_DEG)
+            -self._enter_alt, interface.get_yaw())
         interface.update_setpoint(sp)
         return ExecutionResult()
 
@@ -245,7 +245,7 @@ class AlignState(BaseState):
         vn = VISUAL_SERVO_KP * n
         ve = VISUAL_SERVO_KP * e
         vn, ve = self._rotate_offset(vn, ve, interface.FIELD_YAW_DEG)
-        vel = VelocityNedYaw(vn, ve, 0.0, interface.FIELD_YAW_DEG)
+        vel = VelocityNedYaw(vn, ve, 0.0, interface.get_yaw())
         interface.update_velocity_setpoint(vel)
         return ExecutionResult()
 
@@ -287,7 +287,7 @@ class DescendState(BaseState):
         pos = await interface.get_position_ned()
         sp = PositionNedYaw(
             pos.north_m, pos.east_m,
-            -DROP_ALIGN_ALTITUDE_M, interface.FIELD_YAW_DEG)
+            -DROP_ALIGN_ALTITUDE_M, interface.get_yaw())
         interface.update_setpoint(sp)
         return ExecutionResult()
 

@@ -68,11 +68,12 @@ class VisionPipeline:
         camera_matrix: np.ndarray = DEFAULT_CAMERA_MATRIX,
         dist_coeffs: np.ndarray = DEFAULT_DIST_COEFFS,
         bucket_height_m: float = 0.30,
+        camera_offset_m: float = 0.036,
         yolo_conf: float = 0.5,
         yolo_iou: float = 0.45,
         imgsz: int = 800,
-        circle_conf_threshold: float = _DEFAULT_CIRCLE_CONF,
-        apply_undistort: bool = False,
+        circle_conf_threshold: float = 0.3,
+        apply_undistort: bool = True,
         max_infer_fps: int = 0,
         **circle_kwargs,
     ):
@@ -82,11 +83,12 @@ class VisionPipeline:
             camera_matrix:         相机内参 (3×3)
             dist_coeffs:           畸变系数
             bucket_height_m:       桶物理高度 (米)
+            camera_offset_m:       摄像头距飞机底部高度 (米), Z_C修正用
             yolo_conf:             YOLO 置信度阈值
             yolo_iou:              YOLO NMS IoU 阈值
             imgsz:                 YOLO 输入尺寸
-            circle_conf_threshold: 圆检测时使用的最低 YOLO 置信度
-            apply_undistort:       是否对每帧做畸变校正
+            circle_conf_threshold: 圆检测时使用的最低 YOLO 置信度 (默认 0.3)
+            apply_undistort:       是否对每帧做畸变校正 (默认 True)
             max_infer_fps:         推理帧率限制 (0=不限)
             **circle_kwargs:       传递给 CircleDetector 的参数
         """
@@ -105,6 +107,7 @@ class VisionPipeline:
             camera_matrix=camera_matrix,
             dist_coeffs=dist_coeffs,
             bucket_height_m=bucket_height_m,
+            camera_offset_m=camera_offset_m,
             **circle_kwargs,
         )
 
@@ -141,8 +144,12 @@ class VisionPipeline:
 
             若 return_annotated=True, 最后一项为 {"annotated_frame": np.ndarray}
         """
-        # 畸变校正
-        if self.apply_undistort and self._undistort_maps is not None:
+        # 畸变校正 — 对齐 circle_detect_pipeline.py (APPLY_UNDISTORT=True)
+        if self.apply_undistort:
+            if self._undistort_maps is None:
+                h, w = frame.shape[:2]
+                self._undistort_maps = self.circle.init_undistort_maps(w, h)
+                print(f"[视觉] 畸变校正已启用 ({w}×{h})")
             frame = cv2.remap(
                 frame, self._undistort_maps[0], self._undistort_maps[1],
                 cv2.INTER_LINEAR,
@@ -454,20 +461,9 @@ class VisionPipeline:
             edges = self.circle.get_edges(roi)
 
             if circle_result is not None:
-                # 使用 ROI 内坐标进行叠加
-                cx_roi = circle_result.cx_px - rx1
-                cy_roi = circle_result.cy_px - ry1
-                roi_circle = CircleResult(
-                    cx_px=cx_roi,
-                    cy_px=cy_roi,
-                    radius_px=circle_result.radius_px,
-                    diameter_px=circle_result.diameter_px,
-                    diameter_m=circle_result.diameter_m,
-                    bbox=circle_result.bbox,
-                    roi_offset=(rx1, ry1),
-                )
+                # circle_result.cx_px/cy_px 已是全帧坐标, 直接传给 overlay
                 annotated = self.circle.overlay(
-                    annotated, rx1, ry1, edges, roi_circle
+                    annotated, rx1, ry1, edges, circle_result
                 )
             else:
                 annotated = self.circle.overlay(

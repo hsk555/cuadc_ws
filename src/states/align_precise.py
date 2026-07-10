@@ -233,7 +233,7 @@ class AlignPreciseState(BaseState):
 
         if not cylinders:
             interface.update_velocity_setpoint(
-                VelocityNedYaw(0.0, 0.0, 0.0, interface.FIELD_YAW_DEG))
+                VelocityNedYaw(0.0, 0.0, 0.0, interface.get_yaw()))
             print("[精细对准] 未检测到圆柱体")
             return ExecutionResult()
 
@@ -285,7 +285,7 @@ class AlignPreciseState(BaseState):
                 v_east *= self.MAX_VEL / speed
 
         interface.update_velocity_setpoint(
-            VelocityNedYaw(v_north, v_east, 0.0, interface.FIELD_YAW_DEG))
+            VelocityNedYaw(v_north, v_east, 0.0, interface.get_yaw()))
 
         mode = "PID" if self._pid_engaged else "P"
         print(f"[精细对准] 调整中[{mode}] "

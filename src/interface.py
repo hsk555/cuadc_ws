@@ -77,6 +77,9 @@ class PX4Interface:
         # 场地航向 —— 从 config.py 读取，赛前手动测量并配置
         self.FIELD_YAW_DEG: float = config.FIELD_YAW_DEG
 
+        # 航向锁定覆盖 —— 非 None 时所有 setpoint/指令均使用此值
+        self._yaw_override: float | None = None
+
         # 跨状态共享数据存储（例如搜索结果）
         self.shared: dict = {}
 
@@ -369,7 +372,7 @@ class PX4Interface:
         将 velocity 归零并切回纯位置模式，确保心跳退化为位置保持，
         避免 suspend 窗口期内飞机因残留速度指令漂移。
         """
-        self._last_velocity = VelocityNedYaw(0.0, 0.0, 0.0, self.FIELD_YAW_DEG)
+        self._last_velocity = VelocityNedYaw(0.0, 0.0, 0.0, self.get_yaw())
         self._setpoint_type = "position"
 
     # ------------------------------------------------------------------
@@ -377,32 +380,38 @@ class PX4Interface:
     # ------------------------------------------------------------------
 
     async def start_position_flight(self, target: PositionNedYaw,
-                                     speed_mps: float) -> float | None:
+                                     speed_mps: float,
+                                     z_speed_mps: float = 1.0) -> dict | None:
         """
         以指定速度飞向目标位置（PX4 原生位置控制）。
 
         做的事：
         1. 保存并设置 MPC_XY_VEL_MAX 为 speed_mps
-        2. 更新心跳 setpoint 缓存为 target
+        2. 保存并设置 MPC_Z_VEL_MAX_DN / MPC_Z_VEL_MAX_UP 为 z_speed_mps
+        3. 更新心跳 setpoint 缓存为 target
 
         PX4 内部 Position Controller（200Hz+）自主处理加速、巡航、
         减速全过程。心跳以 20Hz 维持 setpoint 流。
 
-        返回原始 MPC_XY_VEL_MAX 值（None 表示读取失败），
+        返回保存的原始参数 dict（None 表示读取失败的参数不恢复），
         调用者应在飞行结束后传给 restore_cruise_speed() 恢复。
 
         后续只需周期性地检查与目标的距离判断到达即可，
         不需要再手动调用 set_position_ned。
         """
-        # 保存原始限速
-        original = None
-        try:
-            original = await self.drone.param.get_param_float("MPC_XY_VEL_MAX")
-            print(f"[飞行] 原始 MPC_XY_VEL_MAX = {original:.1f} m/s", flush=True)
-        except Exception as e:
-            print(f"[飞行] 读取 MPC_XY_VEL_MAX 失败: {e}，将不恢复原值", flush=True)
+        saved: dict[str, float | None] = {}
 
-        # 设置巡航速度
+        # 保存原始限速
+        for param in ("MPC_XY_VEL_MAX", "MPC_Z_VEL_MAX_DN", "MPC_Z_VEL_MAX_UP"):
+            try:
+                val = await self.drone.param.get_param_float(param)
+                saved[param] = val
+                print(f"[飞行] 原始 {param} = {val:.1f}", flush=True)
+            except Exception as e:
+                saved[param] = None
+                print(f"[飞行] 读取 {param} 失败: {e}，将不恢复原值", flush=True)
+
+        # 设置水平巡航速度
         try:
             await self.drone.param.set_param_float("MPC_XY_VEL_MAX", float(speed_mps))
             confirmed = await self.drone.param.get_param_float("MPC_XY_VEL_MAX")
@@ -410,25 +419,37 @@ class PX4Interface:
         except Exception as e:
             print(f"[飞行] 设置 MPC_XY_VEL_MAX 失败: {e}", flush=True)
 
+        # 设置垂直速度上限
+        for param in ("MPC_Z_VEL_MAX_DN", "MPC_Z_VEL_MAX_UP"):
+            try:
+                await self.drone.param.set_param_float(param, float(z_speed_mps))
+                confirmed = await self.drone.param.get_param_float(param)
+                print(f"[飞行] {param} => {confirmed:.1f} m/s", flush=True)
+            except Exception as e:
+                print(f"[飞行] 设置 {param} 失败: {e}", flush=True)
+
         # 发送目标 setpoint（心跳维持）
         self.update_setpoint(target)
 
-        return original
+        return saved
 
-    async def restore_cruise_speed(self, original: float | None):
+    async def restore_cruise_speed(self, saved: dict | None):
         """
-        恢复 MPC_XY_VEL_MAX 到飞行前的值。
+        恢复 start_position_flight 保存的所有 PX4 限速参数。
 
-        参数 original 应为 start_position_flight 的返回值。
+        参数 saved 应为 start_position_flight 的返回值。
         传入 None 时静默跳过。
         """
-        if original is None:
+        if saved is None:
             return
-        try:
-            await self.drone.param.set_param_float("MPC_XY_VEL_MAX", original)
-            print(f"[飞行] 已恢复 MPC_XY_VEL_MAX = {original:.1f} m/s", flush=True)
-        except Exception as e:
-            print(f"[飞行] 恢复 MPC_XY_VEL_MAX 失败: {e}", flush=True)
+        for param, val in saved.items():
+            if val is None:
+                continue
+            try:
+                await self.drone.param.set_param_float(param, val)
+                print(f"[飞行] 已恢复 {param} = {val:.1f}", flush=True)
+            except Exception as e:
+                print(f"[飞行] 恢复 {param} 失败: {e}", flush=True)
 
     # ------------------------------------------------------------------
     # 高级指令
@@ -484,6 +505,16 @@ class PX4Interface:
     # 场地 NED 到真北 NED 的转换（旋转矩阵）
     # ------------------------------------------------------------------
 
+    def get_yaw(self) -> float:
+        """获取当前生效的航向角。
+
+        _yaw_override 非 None 时返回覆盖值（用于锁定机头朝向），
+        否则返回场地前方真北方位角 FIELD_YAW_DEG。
+        """
+        if self._yaw_override is not None:
+            return self._yaw_override
+        return self.FIELD_YAW_DEG
+
     def field_to_ned(self, north_m: float, east_m: float,
                      up_m: float) -> PositionNedYaw:
         """
@@ -516,4 +547,4 @@ class PX4Interface:
         theta = math.radians(self.FIELD_YAW_DEG)
         true_north = north_m * math.cos(theta) - east_m * math.sin(theta)
         true_east = north_m * math.sin(theta) + east_m * math.cos(theta)
-        return PositionNedYaw(true_north, true_east, -up_m, self.FIELD_YAW_DEG)
+        return PositionNedYaw(true_north, true_east, -up_m, self.get_yaw())

@@ -51,7 +51,7 @@ BUCKET_DEDUP_RADIUS_M = 1.0         # 桶去重半径 (m)，_is_known_bucket 中
 #   N方向 (短边, 沿飞行前方): 3m → half = 1.5m
 #   E方向 (长边, 沿飞行右方): 6m → half = 3.0m
 SEARCH_RECT_HALF_N_M = 1.5          # 搜索矩形 N 半长（短边/2，沿飞行前方）
-SEARCH_RECT_HALF_E_M = 3.0          # 搜索矩形 E 半长（长边/2，沿飞行右方）
+SEARCH_RECT_HALF_E_M = 3.5          # 搜索矩形 E 半长（长边/2，沿飞行右方）
 SEARCH_RECT_CENTER_N_M = DROP_ZONE_DISTANCE_M  # 搜索矩形中心 N 坐标（与投放区同心）
 SEARCH_RECT_CENTER_E_M = 0.0                    # 搜索矩形中心 E 坐标
 

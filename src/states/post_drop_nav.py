@@ -37,7 +37,7 @@ class PostDropNavState(BaseState):
         self._step_init = True
         self._ascent_north = 0.0
         self._ascent_east = 0.0
-        self._original_vel_max = None
+        self._original_params = None  # 原始 PX4 限速参数
 
     async def enter(self, interface):
         await super().enter(interface)
@@ -66,8 +66,8 @@ class PostDropNavState(BaseState):
         return ExecutionResult()
 
     async def exit(self, interface):
-        if self._original_vel_max is not None:
-            await interface.restore_cruise_speed(self._original_vel_max)
+        if self._original_params is not None:
+            await interface.restore_cruise_speed(self._original_params)
         await super().exit(interface)
 
     async def _do_ascend(self, interface):
@@ -76,7 +76,7 @@ class PostDropNavState(BaseState):
             self._step_start = time.monotonic()
             sp = PositionNedYaw(
                 self._ascent_north, self._ascent_east,
-                -CRUISE_ALTITUDE_M, interface.FIELD_YAW_DEG,
+                -CRUISE_ALTITUDE_M, interface.get_yaw(),
             )
             interface.update_setpoint(sp)
             print(f"[导航] Step 0: 上升至 {CRUISE_ALTITUDE_M}m")
@@ -111,14 +111,14 @@ class PostDropNavState(BaseState):
                     return ExecutionResult()
                 target_ned = PositionNedYaw(
                     pos_left.north_m, pos_left.east_m,
-                    -CRUISE_ALTITUDE_M, interface.FIELD_YAW_DEG,
+                    -CRUISE_ALTITUDE_M, interface.get_yaw(),
                 )
 
         # ---- 首次进入: 发布飞行指令 ----
         if self._step_init:
             self._step_init = False
             self._step_start = time.monotonic()
-            self._original_vel_max = await interface.start_position_flight(
+            self._original_params = await interface.start_position_flight(
                 target_ned, TRANSIT_SPEED_MPS)
             dest_name = "侦察区起点" if self._destination == "recon" else "中断点"
             print(f"[导航] Step 1: 飞往{dest_name} "
