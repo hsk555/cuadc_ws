@@ -326,6 +326,7 @@ class MissionFSM:
         get_logger().log_message(
             "emergency", "触发 RTL 返航 —— PX4 将自主爬升、返航、降落")
         self._stack.clear()
+        self.interface.stop_heartbeat()
         await self.interface.drone.action.return_to_launch()
 
     async def _handle_state_error(self, state: BaseState, error: Exception):
@@ -335,4 +336,5 @@ class MissionFSM:
             "error", f"{state.name} 抛出异常: {error}", "fail")
         get_logger().log_message("emergency", "触发 RTL 返航")
         self._stack.clear()
+        self.interface.stop_heartbeat()
         await self.interface.drone.action.return_to_launch()

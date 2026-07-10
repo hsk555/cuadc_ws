@@ -210,10 +210,11 @@ class AlignState(BaseState):
             return ExecutionResult()
 
         dn, de = self._rotate_offset(n, e, interface.FIELD_YAW_DEG)
+        pos = await interface.get_position_ned()
         sp = PositionNedYaw(
-            self._enter_position.north_m + dn,
-            self._enter_position.east_m + de,
-            -self._enter_alt, interface.get_yaw())
+            pos.north_m + dn,
+            pos.east_m + de,
+            pos.down_m, interface.get_yaw())
         interface.update_setpoint(sp)
         return ExecutionResult()
 

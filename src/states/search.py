@@ -327,7 +327,10 @@ class SearchState(BaseState):
                         0.0, 0.0,
                     )
                     # 取距离 investigate_target 最近的桶
-                    if fresh_pos is None or _field_dist(bucket_pos, self._investigate_target) < _field_dist(fresh_pos, self._investigate_target):
+                    if fresh_pos is None:
+                        fresh_pos = bucket_pos
+                        fresh_dia = r["diameter_m"]
+                    elif _field_dist(bucket_pos, self._investigate_target) < _field_dist(fresh_pos, self._investigate_target):
                         fresh_pos = bucket_pos
                         fresh_dia = r["diameter_m"]
             except Exception as e:
