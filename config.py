@@ -29,7 +29,7 @@ CUADC 2026 任务全局参数。
 #   [true_E] = [sin(θ)   cos(θ)] [field_E]
 #   其中 θ = FIELD_YAW_DEG
 # ---------------------------------------------------------------------------
-FIELD_YAW_DEG = 0.0
+FIELD_YAW_DEG = 90.0
 
 # ---------------------------------------------------------------------------
 # 飞行参数
@@ -38,12 +38,13 @@ CRUISE_ALTITUDE_M = 5.0          # 起飞后的安全巡航高度(uncertain)
 DROP_ZONE_DISTANCE_M = 30.0      # 起飞点到投掷区前缘的距离
 DROP_ZONE_HALF_N_M = 2.5        # 投掷区 N 方向半长（5m/2）
 RECON_ZONE_DISTANCE_M = 55.0     # 起飞点到侦察区的距离
-DROP_ALIGN_ALTITUDE_M = 2.0      # 圆柱体上方精细对准高度(uncertain)
-RECON_ALTITUDE_M = 3.0           # 侦察扫描高度(uncertain)
+DROP_ALIGN_ALTITUDE_M = 2.5      # 圆柱体上方精细对准高度
+RECON_ALTITUDE_M = 5.0           # 侦察扫描高度
+RECON_SPEED_MPS = 1.0            # 侦察扫描速度
 LAND_START_ALTITUDE_M = 5.0      # 开始降落序列时的高度
 LAND_SAFE_ALTITUDE_M = 2.0       # 低于此高度时使用慢速下降(unused)
-TRANSIT_SPEED_MPS = 5.0          # 区域间巡航速度(uncertain)
-SEARCH_SPEED_MPS = 1.0              # 搜索矩形航线飞行速度(uncertain)
+TRANSIT_SPEED_MPS = 3.0          # 区域间巡航速度
+SEARCH_SPEED_MPS = 1.0              # 搜索矩形航线飞行速度
 ARRIVAL_REL_THRESHOLD = 0.05        # 航点到达判据：剩余距离 < 航段长度×此值即认为到达
 BOTTLE_DIAMETER_TOLERANCE_CM = 2.0  # 瓶子直径匹配容差 (cm)，用于搜索状态识别目标
 
@@ -80,8 +81,45 @@ RECON_SCAN_STEP_M = 1.5          # 侦察区域扫描线间距
 EPSILON_DIAMETER_CM = 2.0        # 圆柱体直径匹配容差（15±2cm, 20±2cm）
 
 # ---------------------------------------------------------------------------
+# 摄像头参数
+# ---------------------------------------------------------------------------
+CAMERA_DEVICE = 0                       # 摄像头设备索引 (0=/dev/video0)
+CAMERA_CONFIG_PATH = "config/camera_v4l2.json"  # V4L2 参数配置文件
+CAMERA_CAPTURE_FORMAT = "MJPG"          # 捕获格式 (MJPG 支持 1080p@30fps)
+CAMERA_APPLY_V4L2_PARAMS = True         # 启动时应用 V4L2 参数
+APPLY_UNDISTORT = False                 # 畸变校正 (棋盘格标定后启用)
+
+# ---------------------------------------------------------------------------
+# 视觉推理 Worker 参数
+# ---------------------------------------------------------------------------
+VISION_QUEUE_SIZE = 1                   # 推理队列长度 (1=新帧覆盖旧帧)
+VISION_DEFAULT_MODE = "off"             # 默认推理模式: off | yolo | yolo+opencv
+VISION_DETECT_FRAME_LAG_WARN = 5        # 推理落后超过此帧数时打印警告
+
+# ---------------------------------------------------------------------------
+# 飞控连接参数
+# ---------------------------------------------------------------------------
+# SITL 模式 — UDP 连接到仿真 PX4
+SITL_ADDRESS = "udp://0.0.0.0:14540"
+# 实机模式 — 串口连接到真飞控 (UART1: /dev/ttyTHS1)
+SERIAL_PORT = "/dev/ttyTHS1"
+SERIAL_BAUD = 115200                    # TELEM2 默认波特率
+
+# ---------------------------------------------------------------------------
 # 安全参数
 # ---------------------------------------------------------------------------
 BATTERY_LOW_THRESHOLD_PCT = 20.0 # 电量低于此百分比时触发返航
 GPS_FIX_MIN = 3                  # 最低 GPS 定位类型（3 = 3D 定位）
 GLOBAL_GUARD_INTERVAL_S = 0.05   # 健康检查间隔（与 FSM 循环频率匹配）
+
+# ---------------------------------------------------------------------------
+# 日志与录制参数
+# ---------------------------------------------------------------------------
+LOG_DIR = "logs"                     # 飞行日志根目录
+ENABLE_VIDEO_RECORDING = True        # 是否录制飞行视频 (True/False)
+VIDEO_WIDTH = 1280                   # 录制视频宽度
+VIDEO_HEIGHT = 720                   # 录制视频高度
+VIDEO_FPS = 30                       # 录制视频帧率
+VIDEO_BITRATE = 8_000_000            # 视频码率 (bps), 8 Mbps
+TELEM_LOG_RATE_HZ = 10               # telemetry 日志记录频率 (Hz)
+FLUSH_INTERVAL_S = 5.0               # 日志刷写间隔 (秒)
