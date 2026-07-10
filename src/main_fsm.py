@@ -31,6 +31,7 @@ from states.land import PrecisionLandState
 from states.search import SearchState
 from states.search_video_cap import SearchVideoCapState
 from states.recon import ReconState
+from states.hover import HoverState
 from states.pid_velocity_control import PIDVelocityControlState
 from states.position_p_control import PositionPControllerState
 
@@ -272,10 +273,32 @@ class MissionFSM:
                     from telemetry_reader import build_telem_row
                     snap = tel_reader.snapshot()
                     if snap:
+                        # 诊断: 前 5 次检查遥测是否为空数据
+                        if not getattr(self, "_tel_diag_count", 0):
+                            self._tel_diag_count = 0
+                            self._tel_diag_empty = 0
+                        self._tel_diag_count += 1
                         telem = build_telem_row(snap)
                         rec.tick_telem(telem)
-                except Exception:
-                    pass
+                        # 前 30 次每 10 次报告一次遥测状态
+                        if self._tel_diag_count <= 30 and self._tel_diag_count % 10 == 0:
+                            has_pos = snap.get("pos") is not None
+                            has_gps = snap.get("gps") is not None
+                            print(f"[系统层] 遥测第{self._tel_diag_count}次 "
+                                  f"pos={'✓' if has_pos else '✗'} "
+                                  f"gps={'✓' if has_gps else '✗'} "
+                                  f"keys={list(snap.keys())[:6]}...")
+                    else:
+                        self._tel_diag_empty = getattr(self, "_tel_diag_empty", 0) + 1
+                        if self._tel_diag_empty == 1:
+                            print("[系统层] ⚠ tel_reader.snapshot() 返回空数据, "
+                                  "TelemetryReader 可能未收到遥测")
+                except Exception as e:
+                    if not getattr(self, "_tel_err_count", 0):
+                        self._tel_err_count = 0
+                    self._tel_err_count += 1
+                    if self._tel_err_count <= 3:
+                        print(f"[系统层] ⚠ 遥测记录异常 ({type(e).__name__}): {e}")
             elif not getattr(self, "_warned_no_tel", False):
                 print("[系统层] ⚠ TelemetryReader 未就绪, log.csv 不会记录遥测!")
                 self._warned_no_tel = True

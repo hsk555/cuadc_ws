@@ -62,7 +62,8 @@ def _signal_handler(sig, frame):
 
 
 async def main(system_address: str, sim: bool = False,
-               enable_vision: bool = True):
+               enable_vision: bool = True,
+               pid_test: bool = False, pc_test: bool = False):
     global _abort_flag
 
     # ═══════════════════════════════════════════════════════
@@ -136,7 +137,7 @@ async def main(system_address: str, sim: bool = False,
     interface.shared["latest_frame_idx"] = -1
     interface.shared["vision_lag"] = -1
 
-    fsm = MissionFSM(interface)
+    fsm = MissionFSM(interface, pid_test=pid_test, pc_test=pc_test)
 
     try:
         rec.log_event("mission_start", sim=sim,
@@ -237,6 +238,16 @@ if __name__ == "__main__":
         help="禁用视觉推理 (相机 + YOLO + OpenCV)"
     )
 
+    # 测试模式
+    parser.add_argument(
+        "--pid-test", action="store_true",
+        help="PID 速度控制测试: 起飞→PID前飞5m→降落"
+    )
+    parser.add_argument(
+        "--pc-test", action="store_true",
+        help="P位置控制测试: 起飞→P控制器前飞5m→降落"
+    )
+
     args = parser.parse_args()
 
     # 解析连接地址
@@ -258,7 +269,8 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _signal_handler)
 
     try:
-        asyncio.run(main(system_address, args.sim, enable_vision))
+        asyncio.run(main(system_address, args.sim, enable_vision,
+                         args.pid_test, args.pc_test))
     except KeyboardInterrupt:
         print("\n[信息] 程序被中断")
     except Exception as e:
