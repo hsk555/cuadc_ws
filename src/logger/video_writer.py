@@ -68,13 +68,13 @@ class CvVideoWriter:
 # GStreamer 管道模板 — CUADC time_recorder.py 验证管线。
 # appsrc 输入 RGBA → nvvidconv 硬件转 NV12(NVMM) → nvv4l2h264enc 硬件编码。
 # 关键: nvv4l2h264enc 需要 NVMM (硬件内存), 不能用 videoconvert (系统内存 NV12)。
+# CUADC time_recorder.py 验证管线 — 不加中间 capsfilter,
+# 让 GStreamer 自己协商 nvv4l2h264enc → h264parse 的格式。
 GST_PIPELINE = (
-    "appsrc name=src is-live=true block=true max-buffers=2 "
+    "appsrc name=src format=GST_FORMAT_TIME is-live=true block=true "
     "caps=video/x-raw,format=RGBA,width={width},height={height},framerate={fps}/1 ! "
     "nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! "
-    "nvv4l2h264enc name=enc bitrate={bitrate} "
-    "maxperf-enable=true ! "
-    "video/x-h264,stream-format=avc,alignment=au ! "
+    "nvv4l2h264enc name=enc bitrate={bitrate} ! "
     "h264parse ! "
     "mp4mux fragment-duration=1000 faststart=yes ! "
     "filesink name=sink location={output_path} sync=false"
@@ -82,19 +82,14 @@ GST_PIPELINE = (
 
 
 class GstH264Writer:
-    """GStreamer NVENC 硬件 H.264 视频写入器 (Jetson 平台)。"""
+    """GStreamer NVENC 硬件 H.264 视频写入器 (Jetson 平台)。
+
+    与 CUADC dataset_recorder/time_recorder.py 的 GstH264Writer 完全一致。
+    """
 
     def __init__(self, output_path: str, fps: float = 30.0,
                  width: int = 1280, height: int = 720,
                  bitrate: int = 8_000_000):
-        """
-        Args:
-            output_path: 输出 .mp4 文件路径
-            fps:         目标帧率
-            width:       视频宽度
-            height:      视频高度
-            bitrate:     编码码率 (bps)
-        """
         self.output_path = output_path
         self.width = width
         self.height = height
@@ -102,6 +97,7 @@ class GstH264Writer:
         self.bitrate = bitrate
         self._pipeline = None
         self._appsrc = None
+        self._frame_idx = 0
 
         self._build_pipeline()
         print(f"[视频] GStreamer NVENC 已就绪: "
@@ -141,9 +137,10 @@ class GstH264Writer:
 
     def write(self, frame_bgr: np.ndarray):
         """
-        写入一帧 (BGR ndarray)。
+        写入一帧 (BGR ndarray), 带 PTS/DTS 时间戳。
 
         管线需要 RGBA 输入 (nvvidconv 要求)。BGR→RGBA 转换后推送。
+        PTS/DTS 是 mp4mux 正确写 moov atom 的前提 (CUADC 验证)。
         """
         if self._appsrc is None:
             return
@@ -152,18 +149,18 @@ class GstH264Writer:
         if (w, h) != (self.width, self.height):
             frame_bgr = cv2.resize(frame_bgr, (self.width, self.height))
 
-        # VIC 硬件需要 RGBA (已验证: BGR→nvvidconv 会失败)
+        # VIC 硬件需要 RGBA
         rgba = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA)
         data = rgba.tobytes()
-        buf = self._make_buffer(data)
-        self._appsrc.emit("push-buffer", buf)
 
-    def _make_buffer(self, data: bytes):
-        """从字节数据创建 Gst.Buffer。"""
         from gi.repository import Gst
         buf = Gst.Buffer.new_allocate(None, len(data), None)
         buf.fill(0, data)
-        return buf
+        buf.pts = buf.dts = self._frame_idx * int(1e9 / self.fps)
+        buf.duration = int(1e9 / self.fps)
+        self._frame_idx += 1
+
+        self._appsrc.emit("push-buffer", buf)
 
     def close(self):
         """发送 EOS，等待管道完成，释放资源。"""
