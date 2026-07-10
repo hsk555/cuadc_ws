@@ -45,6 +45,7 @@ TRANSIT_SPEED_MPS = 5.0          # 区域间巡航速度(uncertain)
 SEARCH_SPEED_MPS = 3.0              # 搜索矩形航线飞行速度(uncertain)
 ARRIVAL_REL_THRESHOLD = 0.05        # 航点到达判据：剩余距离 < 航段长度×此值即认为到达
 BOTTLE_DIAMETER_TOLERANCE_CM = 2.0  # 瓶子直径匹配容差 (cm)，用于搜索状态识别目标
+BUCKET_DEDUP_RADIUS_M = 1.0         # 桶去重半径 (m)，_is_known_bucket 中距 P2/P3 小于此值视为重复
 
 # 搜索矩形几何 —— 与投放区 (5m×8m) 同心，短边沿飞行前方 (N)
 #   N方向 (短边, 沿飞行前方): 3m → half = 1.5m
@@ -80,6 +81,7 @@ RECON_CONFIDENCE_THRESHOLD = 0.7 # 侦察分类置信度阈值
 RECON_SCAN_STEP_M = 1.5          # 侦察区域扫描线间距
 EPSILON_DIAMETER_CM = 2.0        # 圆柱体直径匹配容差（15±2cm, 20±2cm）
 BUCKET_HEIGHT_M = 0.30            # 桶的实际高度 (米), 用于像素→NED换算
+CAMERA_OFFSET_M = 0.036          # 摄像头距飞机底部的高度 (米), 用于 Z_C 修正
 
 # ---------------------------------------------------------------------------
 # 安全参数

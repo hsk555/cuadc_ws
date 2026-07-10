@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-圆检测模块 — Canny 边缘 + HoughCircles + 针孔相机模型
-========================================================
+圆检测模块 — Canny 边缘 + Contour+fitEllipse + 针孔相机模型
+=============================================================
 从 YOLO 检测框 ROI 中提取圆形边缘、检测圆心与半径、计算真实直径。
 
 用法:
@@ -12,14 +12,13 @@
     diameter_m = cd.compute_diameter(radius_px, alt_rel_m)
 
 参考:
-    circle_detect_pipeline.py — 原始离线处理脚本
+    circle_detect_pipeline.py — 已验证的 Contour+fitEllipse 管道
     针孔相机模型与图像中物体大小计算.md — 理论推导
 """
 
 import cv2
 import numpy as np
 from typing import Optional, Tuple, NamedTuple
-from dataclasses import dataclass
 
 
 # ---------------------------------------------------------------------------
@@ -64,25 +63,33 @@ DEFAULT_DIST_COEFFS = np.array(
 
 
 class CircleDetector:
-    """在 YOLO 检测框 ROI 内进行 Canny+HoughCircles 圆检测"""
+    """在 YOLO 检测框 ROI 内进行 Canny+Contour+fitEllipse 圆检测。
+
+    使用 Contour+fitEllipse 而非 HoughCircles:
+      - 桶口在倾斜视角下呈椭圆, fitEllipse 比 HoughCircles 更鲁棒
+      - convexHull 闭合 Canny 弧段断口, 使弧段近似圆 → 圆度大幅提升
+      - 圆度过滤剔除不规则噪声轮廓
+    """
 
     def __init__(
         self,
         camera_matrix: np.ndarray = DEFAULT_CAMERA_MATRIX,
         dist_coeffs: np.ndarray = DEFAULT_DIST_COEFFS,
         bucket_height_m: float = 0.30,
+        camera_offset_m: float = 0.036,
         # ROI 参数
-        roi_padding_ratio: float = 0.20,
-        # Canny 参数
-        canny_low: int = 40,
-        canny_high: int = 120,
-        # HoughCircles 参数
-        hough_dp: float = 1.2,
-        hough_min_dist: int = 20,
-        hough_param1: int = 50,
-        hough_param2: int = 25,
-        hough_min_radius: int = 5,
-        hough_max_radius: int = 100,
+        roi_padding_ratio: float = 0.0,
+        edge_margin_px: int = 10,
+        # Canny 参数 — 对齐 circle_detect_pipeline.py
+        gaussian_blur_ksize: Tuple[int, int] = (3, 3),
+        canny_low: int = 25,
+        canny_high: int = 80,
+        canny_aperture: int = 3,
+        # 形态学闭运算
+        morph_close_ksize: Tuple[int, int] = (5, 5),
+        # Contour+fitEllipse 参数
+        circularity_threshold: float = 0.6,
+        use_convex_hull: bool = True,
         # 可视化
         edge_color: Tuple[int, int, int] = (0, 255, 0),
         circle_color: Tuple[int, int, int] = (0, 0, 255),
@@ -92,17 +99,18 @@ class CircleDetector:
     ):
         """
         Args:
-            camera_matrix:    相机内参矩阵 (3×3)
-            dist_coeffs:      畸变系数 (k1,k2,p1,p2,k3)
-            bucket_height_m:  桶的物理高度 (米), 用于修正相机到桶顶的距离
-            roi_padding_ratio: ROI 扩展比例 (在 YOLO bbox 基础上向外扩展)
-            canny_low/high:   Canny 边缘检测阈值
-            hough_dp:         HoughCircles 累加器分辨率反比
-            hough_min_dist:   检测圆之间的最小距离 (像素)
-            hough_param1:     HoughCircles 内部 Canny 高阈值
-            hough_param2:     累加器阈值 (越小检测越多假圆)
-            hough_min_radius: 最小圆半径 (像素)
-            hough_max_radius: 最大圆半径 (像素)
+            camera_matrix:        相机内参矩阵 (3×3)
+            dist_coeffs:          畸变系数 (k1,k2,p1,p2,k3)
+            bucket_height_m:      桶的物理高度 (米)
+            camera_offset_m:      摄像头距飞机底部的高度 (米), 用于 Z_C 修正
+            roi_padding_ratio:    ROI 扩展比例 (在 YOLO bbox 基础上向外扩展)
+            edge_margin_px:       YOLO 框距画面边缘的最小距离 (px), <此值跳过检测
+            gaussian_blur_ksize:  高斯模糊核尺寸
+            canny_low/high:       Canny 边缘检测阈值 (低阈值 25 捕获弱外沿)
+            canny_aperture:       Canny Sobel 孔径
+            morph_close_ksize:    形态学闭运算核尺寸 (连接断裂边缘)
+            circularity_threshold: 圆度过滤阈值 (0~1)
+            use_convex_hull:      是否对轮廓做凸包再计算圆度
         """
         self.camera_matrix = camera_matrix
         self.dist_coeffs = dist_coeffs
@@ -111,16 +119,19 @@ class CircleDetector:
         self.cx = float(camera_matrix[0, 2])
         self.cy = float(camera_matrix[1, 2])
         self.bucket_height_m = bucket_height_m
+        self.camera_offset_m = camera_offset_m
 
         self.roi_padding_ratio = roi_padding_ratio
+        self.edge_margin_px = edge_margin_px
+
+        self.gaussian_blur_ksize = gaussian_blur_ksize
         self.canny_low = canny_low
         self.canny_high = canny_high
-        self.hough_dp = hough_dp
-        self.hough_min_dist = hough_min_dist
-        self.hough_param1 = hough_param1
-        self.hough_param2 = hough_param2
-        self.hough_min_radius = hough_min_radius
-        self.hough_max_radius = hough_max_radius
+        self.canny_aperture = canny_aperture
+
+        self.morph_close_ksize = morph_close_ksize
+        self.circularity_threshold = circularity_threshold
+        self.use_convex_hull = use_convex_hull
 
         # 可视化参数
         self.edge_color = edge_color
@@ -162,7 +173,7 @@ class CircleDetector:
         self, frame: np.ndarray, bbox: Tuple[int, int, int, int]
     ) -> Optional[CircleResult]:
         """
-        在 YOLO 检测框 ROI 内检测圆 (Canny 边缘 + HoughCircles)。
+        在 YOLO 检测框 ROI 内检测圆 (Canny 边缘 + Contour+fitEllipse)。
 
         Args:
             frame: 全帧图像 (BGR, H×W×3)
@@ -173,6 +184,12 @@ class CircleDetector:
             None — 未检测到圆
         """
         x1, y1, x2, y2 = bbox
+        h, w = frame.shape[:2]
+
+        # ---- 边缘距检查: 跳过贴近画面边缘的截断框 ----
+        if (x1 < self.edge_margin_px or y1 < self.edge_margin_px or
+                x2 > w - self.edge_margin_px or y2 > h - self.edge_margin_px):
+            return None
 
         # 1. 提取 ROI (带 padding)
         roi, roi_x1, roi_y1 = self._extract_roi(frame, x1, y1, x2, y2)
@@ -224,7 +241,13 @@ class CircleDetector:
         self, roi: np.ndarray
     ) -> Optional[Tuple[int, int, int]]:
         """
-        在 ROI 灰度图中检测圆 (Canny + HoughCircles)。
+        在 ROI 中检测桶口圆 (Contour + fitEllipse)。
+
+        流程:
+          灰度化 → 高斯模糊 → Canny → 闭运算 →
+          findContours → 最大轮廓 → convexHull → 圆度过滤 → fitEllipse
+
+        与 circle_detect_pipeline.py 中 detect_circle_in_roi() 对齐。
 
         Returns:
             (cx_roi, cy_roi, radius) — ROI 内的坐标, 或 None
@@ -232,41 +255,54 @@ class CircleDetector:
         if roi.size == 0 or roi.shape[0] < 10 or roi.shape[1] < 10:
             return None
 
-        # 灰度化
+        # Step 1: 灰度化 + 高斯模糊
         if len(roi.shape) == 3:
             gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
         else:
             gray = roi.copy()
+        blurred = cv2.GaussianBlur(gray, self.gaussian_blur_ksize, 0)
 
-        # 高斯模糊降噪
-        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+        # Step 2: Canny 边缘检测
+        edges = cv2.Canny(blurred, self.canny_low, self.canny_high,
+                          apertureSize=self.canny_aperture)
 
-        # 限制半径范围
-        min_r = max(self.hough_min_radius, 3)
-        max_r = min(
-            self.hough_max_radius, min(roi.shape[0], roi.shape[1]) // 2
-        )
-        if max_r < min_r:
+        # Step 3: 形态学闭运算（连接断裂边缘）
+        kernel = cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, self.morph_close_ksize)
+        edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+
+        # Step 4: 查找最外层轮廓
+        contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL,
+                                        cv2.CHAIN_APPROX_SIMPLE)
+        if len(contours) == 0:
             return None
 
-        circles = cv2.HoughCircles(
-            blurred,
-            cv2.HOUGH_GRADIENT,
-            dp=self.hough_dp,
-            minDist=self.hough_min_dist,
-            param1=self.hough_param1,
-            param2=self.hough_param2,
-            minRadius=min_r,
-            maxRadius=max_r,
-        )
+        # Step 5: 筛选最大轮廓
+        cnt = max(contours, key=cv2.contourArea)
 
-        if circles is None or len(circles[0]) == 0:
+        # Step 6: 凸包 — 闭合 Canny 断口, 让弧段变成近似圆
+        hull = cv2.convexHull(cnt) if self.use_convex_hull else cnt
+        if len(hull) < 5:
             return None
 
-        # 选择半径最大的圆 (通常最可靠)
-        circles = np.uint16(np.around(circles[0]))
-        best = max(circles, key=lambda c: c[2])
-        return int(best[0]), int(best[1]), int(best[2])
+        # Step 7: 圆度过滤 (在凸包上计算, 闭合的弧段 ≈ 圆)
+        area = cv2.contourArea(hull)
+        peri = cv2.arcLength(hull, True)
+        if peri == 0:
+            return None
+        circularity = 4.0 * np.pi * area / (peri * peri)
+        if circularity < self.circularity_threshold:
+            return None
+
+        # Step 8: 椭圆拟合 (用原始轮廓, 凸包的弦会扭曲椭圆)
+        if len(cnt) < 5:
+            return None
+        ellipse = cv2.fitEllipse(cnt)
+        (cx, cy), (d1, d2), _angle = ellipse
+        diameter_px = (d1 + d2) / 2.0
+        radius = int(round(diameter_px / 2.0))
+
+        return int(round(cx)), int(round(cy)), radius
 
     # ------------------------------------------------------------------
     # 直径计算 (针孔相机模型)
@@ -279,7 +315,8 @@ class CircleDetector:
         公式: D_real = (2 × r_px × Z_C) / fx
 
         其中:
-          Z_C = alt_rel_m - bucket_height_m (相机到桶顶的距离)
+          Z_C = alt_rel_m + camera_offset_m - bucket_height_m
+              = alt_rel_m + 0.036 - 0.30 = alt_rel_m - 0.264
           r_px = 像素半径
           fx   = 焦距 (像素)
 
@@ -290,19 +327,20 @@ class CircleDetector:
         Returns:
             真实直径 (米), 如果高度无效则返回 -1.0
         """
-        z_c = alt_rel_m - self.bucket_height_m
+        z_c = alt_rel_m + self.camera_offset_m - self.bucket_height_m
         if z_c <= 0.0:
             return -1.0
         diameter_px = 2.0 * radius_px
         return (diameter_px * z_c) / self.fx
 
     # ------------------------------------------------------------------
-    # Canny 边缘 (用于可视化)
+    # Canny 边缘 (用于可视化, 与检测使用相同参数)
     # ------------------------------------------------------------------
 
     def get_edges(self, roi: np.ndarray) -> np.ndarray:
         """
-        对 ROI 执行 Canny 边缘检测, 返回二值边缘图。
+        对 ROI 执行与检测一致的 Canny 边缘检测 + 形态学闭运算,
+        返回二值边缘图。
 
         Args:
             roi: ROI 图像 (BGR 或灰度)
@@ -315,8 +353,15 @@ class CircleDetector:
         else:
             gray = roi.copy()
 
-        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-        edges = cv2.Canny(blurred, self.canny_low, self.canny_high)
+        blurred = cv2.GaussianBlur(gray, self.gaussian_blur_ksize, 0)
+        edges = cv2.Canny(blurred, self.canny_low, self.canny_high,
+                          apertureSize=self.canny_aperture)
+
+        # 形态学闭运算 — 与检测流程一致
+        kernel = cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, self.morph_close_ksize)
+        edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+
         return edges
 
     # ------------------------------------------------------------------

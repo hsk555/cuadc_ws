@@ -454,15 +454,15 @@ class PX4Interface:
         """
         获取当前 NED 位置（单次快照）。
 
-        PositionBody 仅包含 x_m / y_m / z_m，不含航向。
-        yaw 使用 FIELD_YAW_DEG（场地朝向），
-        这对于初始 offboard setpoint 的位置保持场景是正确的。
+        使用 odometry 的 position_ned 字段（真北 NED 坐标系），
+        而非 position_body（机体坐标系）。yaw 使用 FIELD_YAW_DEG。
         """
         async for odom in self.drone.telemetry.odometry():
+            ned = odom.position_ned
             return PositionNedYaw(
-                odom.position_body.x_m,
-                odom.position_body.y_m,
-                odom.position_body.z_m,
+                ned.north_m,
+                ned.east_m,
+                ned.down_m,
                 self.FIELD_YAW_DEG,
             )
 

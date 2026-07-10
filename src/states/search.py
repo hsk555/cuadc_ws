@@ -194,7 +194,8 @@ class SearchState(BaseState):
         self._wp_index = 0
 
         # ---- 启动位置飞行 ----
-        target = interface.field_to_ned(self._rect_waypoints[0])
+        wp = self._rect_waypoints[0]
+        target = interface.field_to_ned(wp.north_m, wp.east_m, -wp.down_m)
         self._original_vel_max = await interface.start_position_flight(
             target, SEARCH_SPEED_MPS)
 
@@ -348,7 +349,8 @@ class SearchState(BaseState):
 
     async def _fly_to_wp(self, interface: "PX4Interface", wp_idx: int) -> bool:
         """飞向 _rect_waypoints[wp_idx]，返回是否到达。"""
-        target = interface.field_to_ned(self._rect_waypoints[wp_idx])
+        wp = self._rect_waypoints[wp_idx]
+        target = interface.field_to_ned(wp.north_m, wp.east_m, -wp.down_m)
         interface.update_setpoint(target)
         pos = await interface.get_position_ned()
         dist = math.hypot(target.north_m - pos.north_m,
@@ -358,13 +360,13 @@ class SearchState(BaseState):
     def _fly_to_pos(self, interface: "PX4Interface",
                     field_pos: PositionNedYaw):
         """发布 field 坐标为 setpoint（不阻塞）。"""
-        target = interface.field_to_ned(field_pos)
+        target = interface.field_to_ned(field_pos.north_m, field_pos.east_m, -field_pos.down_m)
         interface.update_setpoint(target)
 
     async def _fly_to_pos_arrived(self, interface: "PX4Interface",
                                    field_pos: PositionNedYaw) -> bool:
         """飞向任意 field 坐标，返回是否到达。"""
-        target = interface.field_to_ned(field_pos)
+        target = interface.field_to_ned(field_pos.north_m, field_pos.east_m, -field_pos.down_m)
         interface.update_setpoint(target)
         pos = await interface.get_position_ned()
         dist = math.hypot(target.north_m - pos.north_m,
