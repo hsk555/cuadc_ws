@@ -12,3 +12,5 @@ from .roll_task import RollTaskState
 from .recon import ReconState
 from .land import PrecisionLandState
 from .land_in_place import LandInPlaceState
+from .pid_velocity_control import PIDVelocityControlState
+from .position_p_control import PositionPControllerState

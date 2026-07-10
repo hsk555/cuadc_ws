@@ -252,8 +252,10 @@ def build_telem_row(snap: dict) -> dict:
         "yaw_deg": att.yaw_deg if att else 0.0,
         "heading_deg": hdg.heading_deg if hdg else 0.0,
         "groundspeed_mps": gs,
-        "hdop": gps.hdop if gps and gps.hdop < 99 else 0.0,
-        "vdop": gps.vdop if gps and gps.vdop < 99 else 0.0,
+        # 当前 MAVSDK 版本 GpsInfo 只有 num_satellites / fix_type,
+        # 不含 hdop/vdop。设为 0.0，后续升级 MAVSDK 后可恢复
+        "hdop": 0.0,
+        "vdop": 0.0,
         "wp_index": wp_index,
         "wp_command": wp_command,
         "wp_params": wp_params,

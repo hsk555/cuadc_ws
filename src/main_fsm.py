@@ -38,26 +38,26 @@ class MissionFSM:
     def __init__(self, interface: PX4Interface):
         self.interface = interface
         self._stack: list[BaseState] = []
-        self._system_frame_idx = 0     # 系统层帧计数 (全飞行周期)
-        self._prev_source = ""         # 上一个 vision_source (检测切换)
 
         # 注册不健康回调
         interface._on_unhealthy = self._handle_unhealthy
 
     def build_mission(self):
         """
-        构建任务栈。栈顶（list[-1]）先执行，完成弹出后下一层接管。
+        构建任务栈。
 
-        任务流程:
-          起飞(5m) → 巡航(31m) → 采集(两圈) → 侦察(59m) → RTL 降落
+        起飞已由 PX4 内建 takeoff 在 FSM 启动前完成，
+        因此任务栈从 HoverState 开始（稳定悬停后执行后续任务）。
+
+        栈顶（list[-1]）先执行，完成弹出后下一层接管。
+        所以构建顺序与执行顺序相反。
         """
         from states.search import SearchState
 
         self._stack = [
-            PrecisionLandState(timeout_s=30),              # 4. RTL 降落
-            ReconState(timeout_s=120),                     # 3. 侦察扫描 (自行 transit 到 59m)
-            SearchVideoCapState(laps=2, timeout_s=120),    # 2. 矩形航线采集两圈
-            TransitState(                                  # 1. 巡航到投放区上方
+            PrecisionLandState(timeout_s=30),
+            SearchState(timeout_s=60),
+            TransitState(
                 target=PositionNedYaw(
                     31.0, 0.0, -CRUISE_ALTITUDE_M, 0.0
                 ), speed=TRANSIT_SPEED_MPS, timeout_s=30),
@@ -189,19 +189,15 @@ class MissionFSM:
         rec = self.interface.shared.get("recorder")
 
         # ═══ 遥测日志 (CUADC 模式: 后台线程缓存 → O(1) 快照) ═══
-        if rec:
-            if tel_reader is not None:
-                try:
-                    from telemetry_reader import build_telem_row
-                    snap = tel_reader.snapshot()
-                    if snap:
-                        telem = build_telem_row(snap)
-                        rec.tick_telem(telem)
-                except Exception:
-                    pass
-            elif not getattr(self, "_warned_no_tel", False):
-                print("[系统层] ⚠ TelemetryReader 未就绪, log.csv 不会记录遥测!")
-                self._warned_no_tel = True
+        if rec and tel_reader is not None:
+            try:
+                from telemetry_reader import build_telem_row
+                snap = tel_reader.snapshot()
+                if snap:
+                    telem = build_telem_row(snap)
+                    rec.tick_telem(telem)
+            except Exception:
+                pass
 
         # ═══ 视觉管线 ═══
         if vision_worker is None:
