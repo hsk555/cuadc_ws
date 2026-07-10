@@ -30,6 +30,10 @@ class DropState(BaseState):
             await interface.set_actuator(self.bottle_index, -1.0)
             print(f"[投放] 瓶子 {self.bottle_index}: 已释放")
 
+            # 标记瓶1已投放, AlignPreciseState 下次切换预设点 B1→B2
+            if self.bottle_index == 1:
+                interface.shared["bottle_1_deployed"] = True
+
             self._nav_done = True
             if self.bottle_index == 2:
                 print("[投放] 两轮投放均完成 → 前往侦察区")
