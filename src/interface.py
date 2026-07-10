@@ -505,6 +505,12 @@ class PX4Interface:
     # 场地 NED 到真北 NED 的转换（旋转矩阵）
     # ------------------------------------------------------------------
 
+    def get_yaw(self) -> float:
+        """当前生效的航向角。_yaw_override 非 None 时返回覆盖值。"""
+        if self._yaw_override is not None:
+            return self._yaw_override
+        return self.FIELD_YAW_DEG
+
     def field_to_ned(self, field_pos: PositionNedYaw) -> PositionNedYaw:
         """
         将场地坐标系的 PositionNedYaw 转换为真北 NED 坐标系。
@@ -541,6 +547,7 @@ class PX4Interface:
 
         true_north = field_pos.north_m * cos_t - field_pos.east_m * sin_t
         true_east = field_pos.north_m * sin_t + field_pos.east_m * cos_t
-        true_yaw = field_pos.yaw_deg + self.FIELD_YAW_DEG
+        # _yaw_override 非 None 时忽略航点自身 yaw, 强制锁定朝向
+        true_yaw = self.get_yaw()
 
         return PositionNedYaw(true_north, true_east, field_pos.down_m, true_yaw)

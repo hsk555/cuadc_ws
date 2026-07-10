@@ -11,6 +11,8 @@
 import math
 import time
 
+from mavsdk.offboard import PositionNedYaw
+
 from .base_state import BaseState, ExecutionResult
 from config import ARRIVAL_THRESHOLD_M
 
@@ -70,12 +72,12 @@ class ReconState(BaseState):
 
         # 发布扫描起点的设定值, 无人机从当前位置飞过去
         wp0 = self._waypoints[0]
-        sp = interface.field_to_ned(*wp0)
+        sp = interface.field_to_ned(PositionNedYaw(wp0[0], wp0[1], -wp0[2], 0.0))
         interface.update_setpoint(sp)
 
         # 估算 transit 距离: 当前 NED → WP0 NED
         pos = await interface.get_position_ned()
-        wp0_ned = interface.field_to_ned(*wp0)
+        wp0_ned = interface.field_to_ned(PositionNedYaw(wp0[0], wp0[1], -wp0[2], 0.0))
         transit_dist = (
             (wp0_ned.north_m - pos.north_m) ** 2 +
             (wp0_ned.east_m - pos.east_m) ** 2
@@ -117,7 +119,7 @@ class ReconState(BaseState):
 
             # 水平距离: 当前位置 → WP0
             pos = await interface.get_position_ned()
-            wp0_ned = interface.field_to_ned(wp0_x, wp0_y, wp_z)
+            wp0_ned = interface.field_to_ned(PositionNedYaw(wp0_x, wp0_y, -wp_z, 0.0))
             h_dist = (
                 (wp0_ned.north_m - pos.north_m) ** 2 +
                 (wp0_ned.east_m  - pos.east_m)  ** 2
@@ -145,7 +147,7 @@ class ReconState(BaseState):
             alt = await interface.get_altitude()
 
             # 计算水平距离
-            target = interface.field_to_ned(nx, ny, nz)
+            target = interface.field_to_ned(PositionNedYaw(nx, ny, -nz, 0.0))
             pos = await interface.get_position_ned()
             h_dist = math.hypot(target.north_m - pos.north_m,
                                 target.east_m  - pos.east_m)
@@ -160,7 +162,7 @@ class ReconState(BaseState):
 
                 if self._current_wp < len(self._waypoints):
                     nx2, ny2, nz2 = self._waypoints[self._current_wp]
-                    sp = interface.field_to_ned(nx2, ny2, nz2)
+                    sp = interface.field_to_ned(PositionNedYaw(nx2, ny2, -nz2, 0.0))
                     interface.update_setpoint(sp)
                     self._seg_start = self.elapsed()
                     print(f"[侦察] 航点 {self._current_wp}/{len(self._waypoints)}")
@@ -175,7 +177,7 @@ class ReconState(BaseState):
 
                 if self._current_wp < len(self._waypoints):
                     nx2, ny2, nz2 = self._waypoints[self._current_wp]
-                    sp = interface.field_to_ned(nx2, ny2, nz2)
+                    sp = interface.field_to_ned(PositionNedYaw(nx2, ny2, -nz2, 0.0))
                     interface.update_setpoint(sp)
                     self._seg_start = self.elapsed()
                     print(f"[侦察] 航点 {self._current_wp}/{len(self._waypoints)}")

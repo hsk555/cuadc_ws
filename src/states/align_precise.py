@@ -130,11 +130,12 @@ class AlignPreciseState(BaseState):
                   f"跳过下降，直接开始速度伺服")
         else:
             # ---- 阶段1: 下降到精细对准高度 ----
-            sp = interface.field_to_ned(
+            sp = interface.field_to_ned(PositionNedYaw(
                 DROP_ZONE_DISTANCE_M + self._target.ned_offset[0],
                 self._target.ned_offset[1],
-                DROP_ALIGN_ALTITUDE_M,
-            )
+                -DROP_ALIGN_ALTITUDE_M,
+                0.0,
+            ))
             interface.update_setpoint(sp)
             self.phase = "descend"
             print(f"[精细对准] 瓶子 {self.bottle_index}: "

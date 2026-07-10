@@ -94,14 +94,14 @@ class PostDropNavState(BaseState):
         if self._destination == "recon":
             # 侦察区扫描起点 (场地坐标 → NED)
             # field_to_ned(north=forward, east=right, up=height)
-            target_ned = interface.field_to_ned(
-                RECON_FORWARD_M, -RECON_RIGHT_HALF, CRUISE_ALTITUDE_M)
+            target_ned = interface.field_to_ned(PositionNedYaw(
+                RECON_FORWARD_M, -RECON_RIGHT_HALF, -CRUISE_ALTITUDE_M, 0.0))
         else:
             # 中断点: 优先读 return_pos (新 search), 回退 position_left
             return_pos = interface.shared.get("return_pos")
             if return_pos is not None and return_pos != (-1234.0, -1234.0):
-                target_ned = interface.field_to_ned(
-                    return_pos[0], return_pos[1], CRUISE_ALTITUDE_M)
+                target_ned = interface.field_to_ned(PositionNedYaw(
+                    return_pos[0], return_pos[1], -CRUISE_ALTITUDE_M, 0.0))
             else:
                 pos_left = interface.shared.get("position_left")
                 if pos_left is None:

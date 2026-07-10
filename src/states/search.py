@@ -103,13 +103,6 @@ def pixel_to_ned_offset(cx_px: float, cy_px: float, alt_rel_m: float,
     return (north_m, east_m)
 
 
-# 占位 — 后续替换为真实视觉代码
-def Visual_Check_R(detected_diameter_m: float) -> bool:
-    """临时: 仅根据 YOLO+Circle 的直径估算判断是否为目标桶。"""
-    dia_cm = detected_diameter_m * 100
-    return abs(dia_cm - 15) <= EPSILON_DIAMETER_CM or abs(dia_cm - 20) <= EPSILON_DIAMETER_CM
-
-
 def _field_dist(a: PositionNedYaw, b: PositionNedYaw) -> float:
     """两个 field 坐标之间的水平距离 (m)。"""
     return math.hypot(a.north_m - b.north_m, a.east_m - b.east_m)
@@ -138,7 +131,7 @@ class SearchState(BaseState):
         super().__init__("Search", timeout_s)
         self._rect_waypoints: list[PositionNedYaw] = []
         self._wp_index = 0
-        self._original_vel_max: Optional[float] = None
+        self._original_params: Optional[dict] = None  # 原始 PX4 限速参数
 
         # 两阶段控制
         self.phase: str = "patrol"          # "patrol" | "investigate"
@@ -146,7 +139,6 @@ class SearchState(BaseState):
         self.P2: Optional[PositionNedYaw] = None   # 已验证桶
         self.P3: Optional[PositionNedYaw] = None   # 已排除桶
         self._investigate_target: Optional[PositionNedYaw] = None
-        self._investigate_diameter: float = -1.0   # patrol 时缓存的直径
         self._returning_to_p1: bool = False        # 拒桶后正在返回 P1
 
         # 视觉
@@ -199,7 +191,7 @@ class SearchState(BaseState):
 
         # ---- 启动位置飞行 ----
         wp = self._rect_waypoints[0]
-        target = interface.field_to_ned(wp.north_m, wp.east_m, -wp.down_m)
+        target = interface.field_to_ned(wp)
         self._original_params = await interface.start_position_flight(
             target, SEARCH_SPEED_MPS)
 
@@ -390,7 +382,7 @@ class SearchState(BaseState):
     async def _fly_to_wp(self, interface: "PX4Interface", wp_idx: int) -> bool:
         """飞向 _rect_waypoints[wp_idx]，返回是否到达。"""
         wp = self._rect_waypoints[wp_idx]
-        target = interface.field_to_ned(wp.north_m, wp.east_m, -wp.down_m)
+        target = interface.field_to_ned(wp)
         interface.update_setpoint(target)
         pos = await interface.get_position_ned()
         dist = math.hypot(target.north_m - pos.north_m,
@@ -400,13 +392,13 @@ class SearchState(BaseState):
     def _fly_to_pos(self, interface: "PX4Interface",
                     field_pos: PositionNedYaw):
         """发布 field 坐标为 setpoint（不阻塞）。"""
-        target = interface.field_to_ned(field_pos.north_m, field_pos.east_m, -field_pos.down_m)
+        target = interface.field_to_ned(field_pos)
         interface.update_setpoint(target)
 
     async def _fly_to_pos_arrived(self, interface: "PX4Interface",
                                    field_pos: PositionNedYaw) -> bool:
         """飞向任意 field 坐标，返回是否到达。"""
-        target = interface.field_to_ned(field_pos.north_m, field_pos.east_m, -field_pos.down_m)
+        target = interface.field_to_ned(field_pos)
         interface.update_setpoint(target)
         pos = await interface.get_position_ned()
         dist = math.hypot(target.north_m - pos.north_m,
