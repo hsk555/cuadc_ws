@@ -15,12 +15,13 @@ class PrecisionLandState(BaseState):
 
     async def enter(self, interface):
         await super().enter(interface)
+        from config import TRANSIT_SPEED_MPS
         # ---- RTL 前设置返航参数 ----
-        await interface.drone.param.set_param_float("MPC_XY_CRUISE", 5.0)
-        await interface.drone.param.set_param_float("MPC_XY_VEL_MAX", 12.0)
+        await interface.drone.param.set_param_float("MPC_XY_CRUISE", 3.0)
+        await interface.drone.param.set_param_float("MPC_XY_VEL_MAX", 3.0)
         await interface.drone.param.set_param_float("RTL_RETURN_ALT", 10.0)
-        print("[降落] RTL: 返航速度 5 m/s，返航高度 10 m")
-        get_logger().log_message("land", "RTL: 返航速度 5 m/s，返航高度 10 m")
+        print(f"[降落] RTL: 返航速度 3 m/s，返航高度 10 m")
+        get_logger().log_message("land", "RTL: 返航速度 3 m/s，返航高度 10 m")
         await interface.drone.action.return_to_launch()
 
     async def execute(self, interface):

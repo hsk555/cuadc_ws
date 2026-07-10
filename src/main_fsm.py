@@ -21,6 +21,7 @@ import time
 from mavsdk.offboard import PositionNedYaw
 from interface import PX4Interface
 from config import (CRUISE_ALTITUDE_M, FSM_LOOP_HZ, MAX_STACK_DEPTH,
+                    TRANSIT_SPEED_MPS,
                     VISION_DETECT_FRAME_LAG_WARN)
 from logger_manager import get_logger
 from states.base_state import BaseState
@@ -29,6 +30,7 @@ from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
 from states.search import SearchState
 from states.search_video_cap import SearchVideoCapState
+from states.recon import ReconState
 
 
 class MissionFSM:
@@ -48,15 +50,16 @@ class MissionFSM:
         构建任务栈。栈顶（list[-1]）先执行，完成弹出后下一层接管。
 
         任务流程:
-          起飞(5m) → 巡航(31m) → 采集(两圈) → RTL 降落
+          起飞(5m) → 巡航(31m) → 采集(两圈) → 侦察(59m) → RTL 降落
         """
         self._stack = [
-            PrecisionLandState(timeout_s=30),              # 3. RTL 降落
+            PrecisionLandState(timeout_s=30),              # 4. RTL 降落
+            ReconState(timeout_s=120),                     # 3. 侦察扫描 (自行 transit 到 59m)
             SearchVideoCapState(laps=2, timeout_s=120),    # 2. 矩形航线采集两圈
             TransitState(                                  # 1. 巡航到投放区上方
                 target=PositionNedYaw(
                     31.0, 0.0, -CRUISE_ALTITUDE_M, 0.0
-                ), speed=5.0, timeout_s=30),
+                ), speed=TRANSIT_SPEED_MPS, timeout_s=30),
         ]
 
     # ------------------------------------------------------------------

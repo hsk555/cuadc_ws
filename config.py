@@ -40,10 +40,11 @@ DROP_ZONE_HALF_N_M = 2.5        # 投掷区 N 方向半长（5m/2）
 RECON_ZONE_DISTANCE_M = 55.0     # 起飞点到侦察区的距离
 DROP_ALIGN_ALTITUDE_M = 2.5      # 圆柱体上方精细对准高度
 RECON_ALTITUDE_M = 5.0           # 侦察扫描高度
+RECON_SPEED_MPS = 1.0            # 侦察扫描速度
 LAND_START_ALTITUDE_M = 5.0      # 开始降落序列时的高度
 LAND_SAFE_ALTITUDE_M = 2.0       # 低于此高度时使用慢速下降(unused)
-TRANSIT_SPEED_MPS = 5.0          # 区域间巡航速度(uncertain)
-SEARCH_SPEED_MPS = 1.0              # 搜索矩形航线飞行速度(uncertain)
+TRANSIT_SPEED_MPS = 3.0          # 区域间巡航速度
+SEARCH_SPEED_MPS = 1.0              # 搜索矩形航线飞行速度
 ARRIVAL_REL_THRESHOLD = 0.05        # 航点到达判据：剩余距离 < 航段长度×此值即认为到达
 BOTTLE_DIAMETER_TOLERANCE_CM = 2.0  # 瓶子直径匹配容差 (cm)，用于搜索状态识别目标
 
