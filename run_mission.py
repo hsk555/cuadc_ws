@@ -3,27 +3,34 @@
 CUADC 2026 —— 任务入口点。
 
 用法:
-    # SITL 仿真模式 (默认)
+    # SITL 仿真模式 (默认, 无视觉)
     python run_mission.py [--sim]
 
-    # 实机模式 — 串口连接飞控
+    # 实机模式 — 串口连接飞控 + 视觉推理
     python run_mission.py --serial
     python run_mission.py --serial --serial-port /dev/ttyTHS1 --serial-baud 115200
 
     # 自定义地址
     python run_mission.py --address udp://192.168.1.100:14540
 
+    # 禁用视频录制 / 禁用视觉
+    python run_mission.py --serial --no-video
+    python run_mission.py --serial --no-vision
+
 程序连接到 PX4（真机或 SITL），运行完整的任务状态机，
 并在完成或紧急情况下断开上锁。
 
-日志系统 (程序启动即开始):
-    logs/YYYY-MM-DD_HH-MM-SS/
-    ├── meta.json         ← 录制元数据 (monotonic_ns 对齐)
-    ├── log.csv           ← 飞行遥测
-    ├── infer.csv         ← YOLO 推理结果
-    ├── opencv.csv        ← OpenCV 圆检测结果
-    ├── SDKlog.csv        ← 状态机事件日志
-    └── flight_record.mp4 ← 飞行视频 (可配置)
+架构:
+  main()
+  ├─ SessionRecorder.start()          ← 日志立即开始
+  ├─ VisionWorker.start()             ← 相机 + YOLO 加载
+  ├─ PX4Interface → connect_and_setup → arm → takeoff
+  ├─ fsm.run(vision_worker)
+  │    └─ while stack:
+  │         ├─ [系统层] capture → write_video → feed(worker)
+  │         ├─ [系统层] sync latest_dets/latest_circles → shared
+  │         └─ state.execute(interface)  ← 读 shared
+  └─ finally: close worker + recorder
 """
 
 import argparse
@@ -54,7 +61,8 @@ def _signal_handler(sig, frame):
     _abort_flag = True
 
 
-async def main(system_address: str, sim: bool = False):
+async def main(system_address: str, sim: bool = False,
+               enable_vision: bool = True):
     global _abort_flag
 
     # ═══════════════════════════════════════════════════════
@@ -65,30 +73,60 @@ async def main(system_address: str, sim: bool = False):
     rec.log_message("info", "CUADC 2026 — 自主任务控制器")
     rec.log_message("info", f"PX4 地址: {system_address}")
     rec.log_message("info", f"模式: {'仿真' if sim else '实机'}")
+    rec.log_message("info", f"视觉: {'启用' if enable_vision else '禁用'}")
     rec.log_message("info", f"会话目录: {session_dir}")
 
-    # 初始化 SDK 日志代理 (现有代码的 get_logger() 自动写入 SDKlog.csv)
     init_logger(session_recorder=rec)
 
     print("=" * 60)
     print("CUADC 2026 — 自主任务控制器")
     print(f"PX4 地址: {system_address}")
     print(f"模式: {'仿真' if sim else '实机'}")
+    print(f"视觉: {'启用' if enable_vision else '禁用'}")
     print(f"日志目录: {session_dir}")
     print("=" * 60)
 
     # ═══════════════════════════════════════════════════════
-    # 2. 初始化通信层
+    # 2. 视觉 Worker — 相机 + YOLO + OpenCV 后台推理
+    # ═══════════════════════════════════════════════════════
+    vision_worker = None
+    if enable_vision and not sim:
+        try:
+            from vision.worker import VisionWorker
+            vision_worker = VisionWorker()
+            vision_worker.start()
+            vision_worker.set_recorder(rec)
+            rec.log_message("info", "VisionWorker 已启动")
+        except Exception as e:
+            print(f"[警告] VisionWorker 启动失败: {e}")
+            print(f"[警告] 将以无视觉模式运行")
+            rec.log_message("warning",
+                            f"VisionWorker 启动失败: {e}", "fail")
+            vision_worker = None
+
+    # ═══════════════════════════════════════════════════════
+    # 3. 初始化通信层
     # ═══════════════════════════════════════════════════════
     interface = PX4Interface(system_address=system_address)
+    interface.shared["recorder"] = rec
+    interface.shared["vision_worker"] = vision_worker
+
+    # 视觉默认参数 (各状态 enter 时覆盖)
+    interface.shared["vision_enabled"] = False
+    interface.shared["vision_mode"] = "off"
+    interface.shared["vision_source"] = ""
+    interface.shared["latest_dets"] = []
+    interface.shared["latest_circles"] = []
+    interface.shared["latest_frame_idx"] = -1
+    interface.shared["vision_lag"] = -1
+
     fsm = MissionFSM(interface)
 
     try:
         rec.log_event("mission_start", sim=sim,
-                      address=system_address)
-
-        await fsm.run()
-
+                      address=system_address,
+                      vision=enable_vision)
+        await fsm.run(vision_worker=vision_worker)
         rec.log_event("mission_complete")
         rec.log_message("info", "任务正常完成")
 
@@ -125,15 +163,19 @@ async def main(system_address: str, sim: bool = False):
 
     finally:
         # ═══════════════════════════════════════════════════
-        # 3. 安全收尾 — 保证日志保存 (无论如何退出都会执行)
+        # 4. 安全收尾 — 日志必定保存
         # ═══════════════════════════════════════════════════
         interface.stop_heartbeat()
+        print("[信息] 正在停止视觉 Worker...")
+        if vision_worker:
+            try:
+                await vision_worker.stop()
+            except Exception as e:
+                print(f"[警告] Worker 停止异常: {e}")
+
         print("[信息] 正在保存日志...")
         rec.log_message("info", "任务结束 — 保存日志")
-
-        # 关闭录制 (写 meta.json, 停止视频, 刷写所有 CSV)
         rec.close()
-
         print("[信息] 任务结束")
 
 
@@ -141,7 +183,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="CUADC 2026 自主任务控制器"
     )
-    # ── 连接方式 ─────────────────────────────────────
+    # 连接方式
     parser.add_argument(
         "--address", default=None,
         help="PX4 MAVLink 地址 (默认 SITL: udp://0.0.0.0:14540, "
@@ -164,15 +206,19 @@ if __name__ == "__main__":
         help="以仿真模式运行"
     )
 
-    # ── 视频录制 ─────────────────────────────────────
+    # 功能开关
     parser.add_argument(
         "--no-video", action="store_true",
         help="禁用视频录制 (仅 CSV 日志)"
     )
+    parser.add_argument(
+        "--no-vision", action="store_true",
+        help="禁用视觉推理 (相机 + YOLO + OpenCV)"
+    )
 
     args = parser.parse_args()
 
-    # ── 解析连接地址 ─────────────────────────────────
+    # 解析连接地址
     if args.address:
         system_address = args.address
     elif args.serial:
@@ -180,16 +226,18 @@ if __name__ == "__main__":
     else:
         system_address = config.SITL_ADDRESS
 
-    # ── 视频开关 ─────────────────────────────────────
+    # 功能开关
     if args.no_video:
         config.ENABLE_VIDEO_RECORDING = False
 
-    # ── 信号处理 — 保证 Ctrl+C 时日志保存 ─────────────
+    enable_vision = not args.no_vision
+
+    # 信号处理
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
 
     try:
-        asyncio.run(main(system_address, args.sim))
+        asyncio.run(main(system_address, args.sim, enable_vision))
     except KeyboardInterrupt:
         print("\n[信息] 程序被中断")
     except Exception as e:

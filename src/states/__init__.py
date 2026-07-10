@@ -3,6 +3,7 @@ from .takeoff import TakeoffState
 from .hover import HoverState
 from .transit import TransitState
 from .search import SearchState
+from .search_video_cap import SearchVideoCapState
 from .align import AlignState
 from .drop import DropState
 from .recon import ReconState
