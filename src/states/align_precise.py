@@ -39,23 +39,24 @@ _CX = float(DEFAULT_CAMERA_MATRIX[0, 2])
 _CY = float(DEFAULT_CAMERA_MATRIX[1, 2])
 _BUCKET_HEIGHT_M = 0.30
 WATER_BOTTLE_OFFSET_M = 0.056   # 水瓶距相机中心偏移 (m), +向上/+向右
+DROP_ZONE_DIAMETER_M = 0.06     # 投放范围直径 (m)
 
 
 def _compute_preset_points(alt_rel_m: float):
-    """返回 (b1_px, b1_py), (b2_px, b2_py) 两组预设投放点像素坐标。
+    """返回 (b1_px,b1_py), (b2_px,b2_py), zone_radius_px。
 
-    水瓶挂载位在图像上的投影:
-      B1 = 中心上方 5.6cm  (图像 y 减小)
-      B2 = 中心下方 5.6cm  (图像 y 增大)
-    与 circle_detect_pipeline.py 中 WATER_BOTTLE_OFFSET_M 一致。
+    对齐 circle_detect_pipeline.py 的水瓶投放点可视化:
+      B1 = 中心上方 5.6cm, B2 = 中心下方 5.6cm
+      投放范围圆直径 = 6cm
     """
     water_z = alt_rel_m - _BUCKET_HEIGHT_M   # 相机到桶口距离
     if water_z <= 0:
-        return (-1, -1), (-1, -1)
+        return (-1, -1), (-1, -1), 0
     offset_px = (WATER_BOTTLE_OFFSET_M * _FY) / water_z
+    zone_radius_px = int(round((DROP_ZONE_DIAMETER_M / 2.0 * _FX) / water_z))
     b1 = (int(round(_CX)), int(round(_CY - offset_px)))   # 图像上方
     b2 = (int(round(_CX)), int(round(_CY + offset_px)))   # 图像下方
-    return b1, b2
+    return b1, b2, zone_radius_px
 
 
 def _pixel_to_ned(cx_px: float, cy_px: float, alt_rel_m: float):
@@ -107,7 +108,6 @@ class AlignPreciseState(BaseState):
         self._align_start = 0.0
         self._last_detect_time = 0.0
         self._pid_engaged = False     # True = 已切入 PID 精调模式
-        self._use_preset1: bool = True  # True=对准预设点B1, False=B2
 
         # PID 控制器 (NED 偏移 m → 速度 m/s, 两轴独立)
         self._pid_north = VelocityPID(
@@ -128,12 +128,6 @@ class AlignPreciseState(BaseState):
 
     async def enter(self, interface):
         await super().enter(interface)
-
-        # ---- 选择预设投放点: 优先 B1, 瓶1投后切换 B2 ----
-        deployed = interface.shared.get("bottle_1_deployed", False)
-        self._use_preset1 = not deployed
-        preset_name = "B1" if self._use_preset1 else "B2"
-        print(f"[精细对准] 瓶子 {self.bottle_index}: 对准预设点 {preset_name}")
 
         # ---- 从 shared 读取粗定位目标 ----
         targets = interface.shared.get("drop_targets")
@@ -243,10 +237,11 @@ class AlignPreciseState(BaseState):
             print(f"[精细对准] 视觉检测异常: {e}")
             return ExecutionResult()
 
-        # 计算当前高度的预设投放点 B1/B2 像素坐标
-        b1, b2 = _compute_preset_points(alt)
-        preset_px, preset_py = b1 if self._use_preset1 else b2
-        preset_name = "B1" if self._use_preset1 else "B2"
+        # 计算当前高度的预设投放点 B1/B2 + 投放范围圆半径
+        b1, b2, zone_radius_px = _compute_preset_points(alt)
+        use_b1 = (self.bottle_index == 1)
+        preset_px, preset_py = b1 if use_b1 else b2
+        preset_name = "B1" if use_b1 else "B2"
 
         # 提取成功检测到的圆柱体 (保留像素坐标供与预设点比较)
         cylinders = []
@@ -264,8 +259,8 @@ class AlignPreciseState(BaseState):
                     "diameter_m": r["diameter_m"],
                     "cx_px": circle.cx_px,
                     "cy_px": circle.cy_px,
-                    "dp_x": dp_x,      # 圆心→预设点 像素差 (东)
-                    "dp_y": dp_y,      # 圆心→预设点 像素差 (下=南)
+                    "dp_x": dp_x,
+                    "dp_y": dp_y,
                     "dist_px": dist_px,
                 })
 
@@ -281,7 +276,6 @@ class AlignPreciseState(BaseState):
         distance = best["distance"]
         dx_px = best["dp_x"]    # 圆心→预设点 像素差
         dy_px = best["dp_y"]
-
         # ---- 3. 对准判据 (不变) ----
         if (distance < self.DISTANCE_THRESHOLD
                 and angular_vel < self.ANGULAR_VEL_THRESHOLD):
