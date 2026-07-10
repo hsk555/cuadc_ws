@@ -19,14 +19,16 @@ from states.transit import TransitState
 from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
 from states.search import SearchState
+from states.position_p_control import PositionPControllerState
 
 
 class MissionFSM:
     """栈式抢占任务状态机引擎。"""
 
-    def __init__(self, interface: PX4Interface):
+    def __init__(self, interface: PX4Interface, pc_test: bool = False):
         self.interface = interface
         self._stack: list[BaseState] = []
+        self._pc_test = pc_test
 
         # 注册不健康回调
         interface._on_unhealthy = self._handle_unhealthy
@@ -39,11 +41,43 @@ class MissionFSM:
         因此任务栈从 HoverState 开始（稳定悬停后执行后续任务）。
 
         栈顶（list[-1]）先执行，完成弹出后下一层接管。
-        所以构建顺序与执行顺序相反
+        所以构建顺序与执行顺序相反。
+
+        --pc-test 模式: Hover → P位置控制前飞5m → Hover → Land
+        正常模式:       Transit → Search → Land
+        """
+        if self._pc_test:
+            self._build_pc_test_mission()
+        else:
+            self._build_normal_mission()
+
+    def _build_pc_test_mission(self):
+        """P 控制器位置修正测试任务栈。
+
+        控制链:
+          位置误差(m) × kp → 位置修正量 → PX4 set_position_ned()
+          → PX4 Position Controller (200Hz+) 自主完成飞行
+
+        kp=0.5: 每步只移动一半误差, 指数收敛, 无超调
         """
         self._stack = [
             PrecisionLandState(timeout_s=30),
-            SearchState(timeout_s=60),                             
+            HoverState(hover_time=3.0),
+            PositionPControllerState(
+                target_n_m=5.0, target_e_m=0.0,  # 前飞 5m (场地前方)
+                kp=0.5,
+                use_pinhole=False,               # SITL 模式: 直接米制误差
+                arrive_threshold=0.5,
+                timeout_s=60,
+            ),
+            HoverState(hover_time=3.0),
+        ]
+
+    def _build_normal_mission(self):
+        """正常任务栈。"""
+        self._stack = [
+            PrecisionLandState(timeout_s=30),
+            SearchState(timeout_s=60),
             TransitState(
                 target=PositionNedYaw(
                     31.0, 0.0, -CRUISE_ALTITUDE_M, 0.0   # 场地坐标 → field_to_ned 旋转后发送

@@ -22,11 +22,13 @@ from main_fsm import MissionFSM
 from logger_manager import init_logger
 
 
-async def main(system_address: str = "udp://:14540", sim: bool = False):
+async def main(system_address: str = "udp://:14540",
+               sim: bool = False, pc_test: bool = False):
     print("=" * 60)
     print("CUADC 2026 — 自主任务控制器")
     print(f"PX4 地址: {system_address}")
-    print(f"模式: {'仿真' if sim else '实机'}")
+    print(f"模式: {'仿真' if sim else '实机'}"
+          f"{' + P位置控制测试' if pc_test else ''}")
     print("=" * 60)
 
     # 初始化日志记录器
@@ -37,7 +39,7 @@ async def main(system_address: str = "udp://:14540", sim: bool = False):
 
     # 初始化通信层
     interface = PX4Interface(system_address=system_address)
-    fsm = MissionFSM(interface)
+    fsm = MissionFSM(interface, pc_test=pc_test)
 
     try:
         logger.log_event("mission_start", sim=sim)
@@ -76,6 +78,10 @@ if __name__ == "__main__":
         "--sim", action="store_true",
         help="以仿真模式运行"
     )
+    parser.add_argument(
+        "--pc-test", action="store_true",
+        help="P位置控制测试: 起飞→P控制器前飞5m→降落"
+    )
     args = parser.parse_args()
 
-    asyncio.run(main(args.address, args.sim))
+    asyncio.run(main(args.address, args.sim, args.pc_test))
