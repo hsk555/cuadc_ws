@@ -328,19 +328,19 @@ class SearchState(BaseState):
             except Exception as e:
                 print(f"[搜索] investigate 视觉异常: {e}", flush=True)
 
-        if fresh_pos is not None:
+        if fresh_pos is not None and fresh_dia > 0:
             dia_m = fresh_dia
             actual_pos = fresh_pos
+            dia_cm = dia_m * 100
+            ok = (abs(dia_cm - 15) <= EPSILON_DIAMETER_CM
+                  or abs(dia_cm - 20) <= EPSILON_DIAMETER_CM)
             print(f"[搜索] 重新检测: 桶@field({actual_pos.north_m:.1f},{actual_pos.east_m:.1f}) "
-                  f"直径={dia_m*100:.1f}cm", flush=True)
+                  f"直径={dia_cm:.1f}cm {'✓匹配' if ok else '✗不匹配'}", flush=True)
         else:
-            # 视觉失败，回退到 patrol 时的缓存
-            dia_m = self._investigate_diameter
+            # 视觉失败 → 标记排除
             actual_pos = self._investigate_target
-            print(f"[搜索] 视觉失败，回退到缓存位置", flush=True)
-
-        # 4) 验证直径
-        ok = Visual_Check_R(dia_m) if dia_m > 0 else False
+            ok = False
+            print(f"[搜索] 重新检测失败，标记排除", flush=True)
 
         if ok:
             # ---- 匹配成功 ----

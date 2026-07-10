@@ -15,7 +15,6 @@ from config import CRUISE_ALTITUDE_M, FSM_LOOP_HZ, MAX_STACK_DEPTH
 from logger_manager import get_logger
 from states.base_state import BaseState
 from states.transit import TransitState
-from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
 from states.search import SearchState
 
