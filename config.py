@@ -51,9 +51,9 @@ BUCKET_DEDUP_RADIUS_M = 1.0         # 桶去重半径 (m)，_is_known_bucket 中
 
 # 搜索矩形几何 —— 与投放区 (5m×8m) 同心，短边沿飞行前方 (N)
 #   N方向 (短边, 沿飞行前方): 3m → half = 1.5m
-#   E方向 (长边, 沿飞行右方): 6m → half = 3.0m
+#   E方向 (长边, 沿飞行右方): 7m → half = 3.5m
 SEARCH_RECT_HALF_N_M = 1.5          # 搜索矩形 N 半长（短边/2，沿飞行前方）
-SEARCH_RECT_HALF_E_M = 3.0          # 搜索矩形 E 半长（长边/2，沿飞行右方）
+SEARCH_RECT_HALF_E_M = 3.5          # 搜索矩形 E 半长（长边/2，沿飞行右方）
 SEARCH_RECT_CENTER_N_M = DROP_ZONE_DISTANCE_M + DROP_ZONE_HALF_N_M  # 搜索矩形与投放区同心
 SEARCH_RECT_CENTER_E_M = 0.0                    # 搜索矩形中心 E 坐标
 
@@ -113,7 +113,6 @@ SERIAL_BAUD = 115200                    # TELEM2 默认波特率
 # ---------------------------------------------------------------------------
 # 安全参数
 # ---------------------------------------------------------------------------
-BATTERY_LOW_THRESHOLD_PCT = 20.0 # 电量低于此百分比时触发返航
 GPS_FIX_MIN = 3                  # 最低 GPS 定位类型（3 = 3D 定位）
 GLOBAL_GUARD_INTERVAL_S = 0.05   # 健康检查间隔（与 FSM 循环频率匹配）
 
