@@ -103,13 +103,6 @@ def pixel_to_ned_offset(cx_px: float, cy_px: float, alt_rel_m: float,
     return (north_m, east_m)
 
 
-# 占位 — 后续替换为真实视觉代码
-def Visual_Check_R(detected_diameter_m: float) -> bool:
-    """临时: 仅根据 YOLO+Circle 的直径估算判断是否为目标桶。"""
-    dia_cm = detected_diameter_m * 100
-    return abs(dia_cm - 15) <= EPSILON_DIAMETER_CM or abs(dia_cm - 20) <= EPSILON_DIAMETER_CM
-
-
 def _field_dist(a: PositionNedYaw, b: PositionNedYaw) -> float:
     """两个 field 坐标之间的水平距离 (m)。"""
     return math.hypot(a.north_m - b.north_m, a.east_m - b.east_m)
@@ -146,7 +139,6 @@ class SearchState(BaseState):
         self.P2: Optional[PositionNedYaw] = None   # 已验证桶
         self.P3: Optional[PositionNedYaw] = None   # 已排除桶
         self._investigate_target: Optional[PositionNedYaw] = None
-        self._investigate_diameter: float = -1.0   # patrol 时缓存的直径
         self._returning_to_p1: bool = False        # 拒桶后正在返回 P1
 
         # 视觉
@@ -267,9 +259,6 @@ class SearchState(BaseState):
                     self.P1 = drone_field
                     self._investigate_target = bucket
                     self.phase = "investigate"
-                    # 存直径供 Visual_Check_R 使用
-                    key = (round(bucket.north_m, 2), round(bucket.east_m, 2))
-                    self._investigate_diameter = best_diameter.get(key, -1)
                     print(f"[搜索] 发现新桶 @field({bucket.north_m:.1f},{bucket.east_m:.1f})",
                           flush=True)
                     # 立即发 setpoint 飞过去
@@ -310,9 +299,8 @@ class SearchState(BaseState):
             self.phase = "patrol"
             return ExecutionResult()
 
-        # 3) 到达桶上方 → 验证直径
-        dia_m = self._investigate_diameter
-        ok = Visual_Check_R(dia_m) if dia_m > 0 else False
+        # 3) 到达桶上方 → 运行 OpenCV 管道验证 (YOLO → Canny → Contour+fitEllipse)
+        ok = await self._visual_check(interface)
 
         if ok:
             # ---- 匹配成功 ----
@@ -390,6 +378,46 @@ class SearchState(BaseState):
         fn = pos.north_m * cos_t + pos.east_m * sin_t
         fe = -pos.north_m * sin_t + pos.east_m * cos_t
         return PositionNedYaw(fn, fe, pos.down_m, 0.0)
+
+    # ==================================================================
+    # 视觉验证 — OpenCV 管道
+    # ==================================================================
+
+    async def _visual_check(self, interface: "PX4Interface") -> bool:
+        """
+        到达桶上方后, 运行完整 OpenCV 管道 (YOLO → Canny → Contour+fitEllipse)
+        验证是否为 15cm 或 20cm 目标桶。
+
+        与 circle_detect_pipeline.py 的 detect_circle_in_roi + compute_diameter
+        流程完全对齐。
+
+        返回 True 表示检测到匹配目标。
+        """
+        if self.pipeline is None:
+            print("[视觉验证] 管道不可用, 无法验证", flush=True)
+            return False
+
+        try:
+            alt = await interface.get_altitude()
+            frame = await capture_frame_async()
+            results = self.pipeline.process_frame(frame, alt_rel_m=alt)
+
+            for r in results:
+                if not r["edge_success"]:
+                    continue
+                dia_cm = r["diameter_m"] * 100
+                if (abs(dia_cm - 15) <= EPSILON_DIAMETER_CM
+                        or abs(dia_cm - 20) <= EPSILON_DIAMETER_CM):
+                    print(f"[视觉验证] 匹配成功: "
+                          f"diameter={dia_cm:.1f}cm, "
+                          f"conf={r['det']['conf']:.2f}", flush=True)
+                    return True
+
+            print("[视觉验证] 未匹配到 15cm/20cm 目标桶", flush=True)
+            return False
+        except Exception as e:
+            print(f"[视觉验证] 异常: {e}", flush=True)
+            return False
 
     # ==================================================================
     # 去重

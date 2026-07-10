@@ -28,8 +28,8 @@ from config import (
     VISUAL_SERVO_KP,
 )
 from vision.camera import capture_frame_async
-from vision.yolo_detector import YOLODetector
-from vision.circle_detector import CircleDetector
+from vision.circle_detector import DEFAULT_CAMERA_MATRIX
+from vision.pipeline import VisionPipeline
 
 
 class AlignState(BaseState):
@@ -50,9 +50,17 @@ class AlignState(BaseState):
         self._enter_position = None
         self._enter_alt: float = 0.0
 
-        # ---- 视觉 ----
-        self.yolo_detector = YOLODetector()
-        self.circle_detector = CircleDetector()
+        # ---- 视觉流水线 (与 search.py 一致的 OpenCV 管道) ----
+        self._pipeline = VisionPipeline(
+            model_path=None,
+            yolo_conf=0.5,
+            circle_conf_threshold=0.3,
+        )
+        # 相机内参 — 用于 pixel→NED
+        self._fx = float(DEFAULT_CAMERA_MATRIX[0, 0])
+        self._fy = float(DEFAULT_CAMERA_MATRIX[1, 1])
+        self._cx = float(DEFAULT_CAMERA_MATRIX[0, 2])
+        self._cy = float(DEFAULT_CAMERA_MATRIX[1, 2])
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -66,60 +74,41 @@ class AlignState(BaseState):
         self._enter_position = pos
         self._enter_alt = await interface.get_altitude()
 
-        # 自行检测目标（search 不填 drop_targets 内容）
+        # 自行检测目标 — VisionPipeline (YOLO → Canny → Contour+fitEllipse)
         try:
             frame = await capture_frame_async()
             alt = await interface.get_altitude()
+            results = self._pipeline.process_frame(frame, alt_rel_m=alt)
 
-            yolo_dets = self.yolo_detector.detect(frame)
-            bucket_dets = [d for d in yolo_dets
-                           if d["cls"] == 1 and d["conf"] >= 0.3]
-
-            if not bucket_dets:
-                self.error = "视野中无桶目标"
-                print("[粗对准] 错误: 无桶目标")
-                return
-
-            # 对每个桶做圆检测
-            candidates = []
-            for det in bucket_dets:
-                bbox = (det["x1"], det["y1"], det["x2"], det["y2"])
-                cr = self.circle_detector.detect(frame, bbox)
-                if cr is not None:
-                    d_m = self.circle_detector.compute_diameter(
-                        cr.radius_px, alt)
-                    if d_m > 0:
-                        candidates.append({
-                            "cx_px": cr.cx_px, "cy_px": cr.cy_px,
-                            "diameter_m": d_m,
-                        })
-
-            if not candidates:
-                self.error = "未检测到有效圆"
-                print("[粗对准] 错误: 无有效圆")
-                return
-
-            # 选匹配 15cm/20cm 的最近目标
-            best = None
-            for c in candidates:
-                d_cm = c["diameter_m"] * 100
-                if abs(d_cm - 15) < 2 or abs(d_cm - 20) < 2:
-                    best = c; break
+            # 筛选匹配 15cm/20cm 的最近有效圆
+            best, best_dist = None, float('inf')
+            for r in results:
+                if not r["edge_success"]:
+                    continue
+                dia_cm = r["diameter_m"] * 100
+                if not (abs(dia_cm - 15) < 2 or abs(dia_cm - 20) < 2):
+                    continue
+                circle = r["circle"]
+                z_c = alt - BUCKET_HEIGHT_M
+                if z_c <= 0:
+                    continue
+                e = (circle.cx_px - self._cx) * z_c / self._fx
+                n = -(circle.cy_px - self._cy) * z_c / self._fy
+                d = n**2 + e**2
+                if d < best_dist:
+                    best_dist = d
+                    best = {"ned_offset": (n, e), "cx_px": circle.cx_px,
+                            "cy_px": circle.cy_px, "diameter_m": r["diameter_m"]}
 
             if best is None:
-                self.error = "未检测到 15cm/20cm 目标"
+                self.error = "未检测到 15cm/20cm 目标桶"
                 print(f"[粗对准] 错误: {self.error}")
                 return
 
-            # NED 偏移
-            fx = self.circle_detector.fx; fy = self.circle_detector.fy
-            cx = self.circle_detector.cx; cy = self.circle_detector.cy
-            z_c = alt - BUCKET_HEIGHT_M
-            e = (best["cx_px"] - cx) * z_c / fx
-            n = -(best["cy_px"] - cy) * z_c / fy
-
-            self._target = {"ned_offset": (n, e)}
-            print(f"[粗对准] 目标 NED 偏移: N({n:.3f}) E({e:.3f}) 米")
+            self._target = best
+            print(f"[粗对准] 目标 NED 偏移: "
+                  f"N({best['ned_offset'][0]:.3f}) E({best['ned_offset'][1]:.3f}) "
+                  f"米, dia={best['diameter_m']*100:.1f}cm")
 
         except Exception as e:
             self.error = f"视觉检测失败: {e}"
@@ -171,32 +160,28 @@ class AlignState(BaseState):
             self.is_completed = True
             return ExecutionResult(done=True)
 
-        # ---- 视觉跟踪（transit + servo 共用） ----
+        # ---- 视觉跟踪 — VisionPipeline (YOLO → Canny → Contour+fitEllipse) ----
         try:
             frame = await capture_frame_async()
             alt = await interface.get_altitude()
+            results = self._pipeline.process_frame(frame, alt_rel_m=alt)
 
-            yolo_dets = self.yolo_detector.detect(frame)
-            bucket_dets = [d for d in yolo_dets
-                           if d["cls"] == 1 and d["conf"] >= 0.3]
-
-            if bucket_dets:
-                fx = self.circle_detector.fx; fy = self.circle_detector.fy
-                cx = self.circle_detector.cx; cy = self.circle_detector.cy
+            if results:
                 t_n, t_e = self._target["ned_offset"]
-
                 best_match, best_dist = None, float('inf')
-                for det in bucket_dets:
-                    bbox = (det["x1"], det["y1"], det["x2"], det["y2"])
-                    cr = self.circle_detector.detect(frame, bbox)
-                    if cr is not None:
-                        z_c = alt - BUCKET_HEIGHT_M
-                        e = (cr.cx_px - cx) * z_c / fx
-                        n = -(cr.cy_px - cy) * z_c / fy
-                        d = (n - t_n)**2 + (e - t_e)**2
-                        if d < best_dist:
-                            best_dist = d
-                            best_match = {"ned_offset": (n, e)}
+                for r in results:
+                    if not r["edge_success"]:
+                        continue
+                    circle = r["circle"]
+                    z_c = alt - BUCKET_HEIGHT_M
+                    if z_c <= 0:
+                        continue
+                    e = (circle.cx_px - self._cx) * z_c / self._fx
+                    n = -(circle.cy_px - self._cy) * z_c / self._fy
+                    d = (n - t_n)**2 + (e - t_e)**2
+                    if d < best_dist:
+                        best_dist = d
+                        best_match = {"ned_offset": (n, e)}
 
                 if best_match and best_dist < 1.0:
                     self._target["ned_offset"] = best_match["ned_offset"]
