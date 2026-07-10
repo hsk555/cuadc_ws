@@ -11,6 +11,7 @@ class LandInPlaceState(BaseState):
 
     def __init__(self, timeout_s: float = 60):
         super().__init__("LandInPlace", timeout_s)
+        self.allow_disarmed = True  # PX4 着陆后自动 disarm 是正常终态
 
     async def enter(self, interface):
         await super().enter(interface)
