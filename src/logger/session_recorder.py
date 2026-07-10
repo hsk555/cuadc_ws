@@ -74,14 +74,14 @@ TELEM_COLUMNS = [
 ]
 
 INFER_COLUMNS = [
-    "monotonic_ns", "frame_idx", "det_idx",
+    "monotonic_ns", "timestamp", "frame_idx", "det_idx",
     "cls", "conf",
     "x1", "y1", "x2", "y2",
     "u_px", "v_px", "w_px", "h_px",
 ]
 
 OPENCV_COLUMNS = [
-    "monotonic_ns", "frame_idx", "det_idx",
+    "monotonic_ns", "timestamp", "frame_idx", "det_idx",
     "circle_cx_px", "circle_cy_px",
     "circle_radius_px", "circle_diameter_px",
     "circle_diameter_m", "edge_success", "alt_rel_m",
@@ -91,7 +91,7 @@ DROPS_COLUMNS = [
     "monotonic_ns", "source", "drops", "feeds", "ratio",
 ]
 
-SDKLOG_COLUMNS = ["t", "type", "content", "result"]
+SDKLOG_COLUMNS = ["monotonic_ns", "timestamp", "type", "content", "result"]
 
 
 # ---------------------------------------------------------------------------
@@ -181,21 +181,11 @@ class SessionRecorder:
         self._sdklog_writer.writerow(SDKLOG_COLUMNS)
         f.flush()
 
-        # 视频
-        if self.enable_video:
-            from .video_writer import create_video_writer
-            video_path = str(self._session_dir / "flight_record.mp4")
-            self._video_writer = create_video_writer(
-                video_path, fps=config.VIDEO_FPS,
-                width=config.VIDEO_WIDTH, height=config.VIDEO_HEIGHT,
-                bitrate=config.VIDEO_BITRATE,
-            )
-            if self._video_writer is None:
-                print("[录制] ⚠ 视频录制不可用")
+        # 视频 — 延迟到 arm 后创建 (避免录制地面等待画面)
+        self._video_started = False
 
         self._last_flush = time.monotonic()
-        print(f"[录制] 就绪"
-              f"{' + 视频' if self._video_writer else ''}")
+        print(f"[录制] 就绪 (视频将在 ARM 后开始)")
         return self._session_dir
 
     def close(self):
@@ -290,17 +280,21 @@ class SessionRecorder:
     # YOLO 推理 — infer_{source}.csv (惰性创建)
     # ------------------------------------------------------------------
 
-    def tick_infer(self, detections: List[dict], source: str = ""):
+    def tick_infer(self, detections: List[dict], source: str = "",
+                   frame_idx: int = None, mono_ns: int = None):
         if not detections or not source:
             return
 
         writer = self._get_or_create_infer_writer(source)
-        now_ns = time.monotonic_ns()
+        _ns = mono_ns if mono_ns is not None else time.monotonic_ns()
+        _fi = frame_idx if frame_idx is not None else self._frame_idx
+        _ts = datetime.now().isoformat()
 
         for i, det in enumerate(detections):
             writer.writerow({
-                "monotonic_ns": now_ns,
-                "frame_idx": self._frame_idx,
+                "monotonic_ns": _ns,
+                "timestamp": _ts,
+                "frame_idx": _fi,
                 "det_idx": i,
                 "cls": det.get("cls", -1),
                 "conf": round(det.get("conf", 0), 3),
@@ -326,18 +320,22 @@ class SessionRecorder:
     # ------------------------------------------------------------------
 
     def tick_opencv(self, results: List[dict], source: str = "",
-                    alt_rel_m: float = 0.0):
+                    alt_rel_m: float = 0.0,
+                    frame_idx: int = None, mono_ns: int = None):
         if not results or not source:
             return
 
         writer = self._get_or_create_opencv_writer(source)
-        now_ns = time.monotonic_ns()
+        _ns = mono_ns if mono_ns is not None else time.monotonic_ns()
+        _fi = frame_idx if frame_idx is not None else self._frame_idx
+        _ts = datetime.now().isoformat()
 
         for i, r in enumerate(results):
             circle_r = r.get("circle")
             writer.writerow({
-                "monotonic_ns": now_ns,
-                "frame_idx": self._frame_idx,
+                "monotonic_ns": _ns,
+                "timestamp": _ts,
+                "frame_idx": _fi,
                 "det_idx": i,
                 "circle_cx_px": circle_r.cx_px if circle_r else -1,
                 "circle_cy_px": circle_r.cy_px if circle_r else -1,
@@ -394,8 +392,11 @@ class SessionRecorder:
     # ------------------------------------------------------------------
 
     def log_message(self, msg_type: str, content: str, result: str = "ok"):
-        t = round((time.monotonic_ns() - self._start_mono_ns) / 1e9, 3)
-        self._sdklog_writer.writerow([t, msg_type, content, result])
+        self._sdklog_writer.writerow([
+            time.monotonic_ns(),
+            datetime.now().isoformat(),
+            msg_type, content, result,
+        ])
 
     def log_state_transition(self, from_state: str, to_state: str):
         self.log_message(
@@ -426,8 +427,27 @@ class SessionRecorder:
     # ------------------------------------------------------------------
 
     def write_video(self, frame: np.ndarray):
+        if not self.enable_video:
+            return
+        if self._video_writer is None and self._session_dir is not None:
+            self._start_video_writer()
         if self._video_writer:
             self._video_writer.write(frame)
+
+    def _start_video_writer(self):
+        """延迟创建视频写入器 (arm 后首次调用)。"""
+        from .video_writer import create_video_writer
+        video_path = str(self._session_dir / "flight_record.mp4")
+        self._video_writer = create_video_writer(
+            video_path, fps=config.VIDEO_FPS,
+            width=config.VIDEO_WIDTH, height=config.VIDEO_HEIGHT,
+            bitrate=config.VIDEO_BITRATE,
+        )
+        if self._video_writer:
+            self._video_started = True
+            print(f"[录制] 视频录制已开始 (ARM) → {video_path}")
+        else:
+            print("[录制] ⚠ 视频写入器创建失败")
 
     def advance_frame(self):
         self._frame_idx += 1

@@ -188,15 +188,19 @@ class MissionFSM:
         rec = self.interface.shared.get("recorder")
 
         # ═══ 遥测日志 (CUADC 模式: 后台线程缓存 → O(1) 快照) ═══
-        if rec and tel_reader is not None:
-            try:
-                from telemetry_reader import build_telem_row
-                snap = tel_reader.snapshot()
-                if snap:  # 有数据才写 (避免启动初期空快照)
-                    telem = build_telem_row(snap)
-                    rec.tick_telem(telem)
-            except Exception:
-                pass  # 遥测读取失败不影响飞行
+        if rec:
+            if tel_reader is not None:
+                try:
+                    from telemetry_reader import build_telem_row
+                    snap = tel_reader.snapshot()
+                    if snap:
+                        telem = build_telem_row(snap)
+                        rec.tick_telem(telem)
+                except Exception:
+                    pass
+            elif not getattr(self, "_warned_no_tel", False):
+                print("[系统层] ⚠ TelemetryReader 未就绪, log.csv 不会记录遥测!")
+                self._warned_no_tel = True
 
         # ═══ 视觉管线 ═══
         if vision_worker is None:
@@ -207,7 +211,9 @@ class MissionFSM:
         try:
             frame = await vision_worker.capture()
             if rec:
-                rec.write_video(frame)
+                # 视频仅在 arm 后录制 (write_video 内部延迟创建)
+                if self.interface.health.is_armed:
+                    rec.write_video(frame)
                 rec.advance_frame()
                 self._system_frame_idx = rec.frame_idx
 

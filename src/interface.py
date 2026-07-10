@@ -269,30 +269,43 @@ class PX4Interface:
         if not hasattr(self, "_cached_healthy"):
             self._cached_healthy = True
 
-        # 节流：实际 MAVSDK 读取仅约 2 Hz
+        # 节流：实际遥测刷新仅约 2 Hz
         if now - self._last_guard_read > 0.5:
             self._last_guard_read = now
-            try:
-                async for state in self.drone.core.connection_state():
-                    self.health.is_connected = state.is_connected
-                    break
-                async for armed in self.drone.telemetry.armed():
-                    self.health.is_armed = armed
-                    break
-                async for health in self.drone.telemetry.health():
-                    self.health.is_global_position_ok = health.is_global_position_ok
-                    self.health.is_home_position_ok = health.is_home_position_ok
-                    break
-                async for gps in self.drone.telemetry.gps_info():
-                    self.health.gps_fix_type = gps.fix_type.value
-                    break
-                async for pos in self.drone.telemetry.position():
-                    self.health.altitude_m = pos.relative_altitude_m
-                    break
-            except Exception as e:
-                print(f"[调试] global_guard_check 读取错误: {e}")
-                get_logger().log_message(
-                    "debug", f"global_guard_check 读取错误: {e}", "fail")
+
+            # 优先使用 TelemetryReader 后台缓存 (O(1), 无阻塞)
+            tel_reader = self.shared.get("tel_reader")
+            if tel_reader is not None:
+                try:
+                    from telemetry_reader import update_health_from_snapshot
+                    snap = tel_reader.snapshot()
+                    if snap:
+                        update_health_from_snapshot(snap, self.health)
+                except Exception as e:
+                    print(f"[调试] TelReader 健康更新失败: {e}")
+            else:
+                # 回退: 逐条 async-for 读取 (SITL 或无 TelemetryReader)
+                try:
+                    async for state in self.drone.core.connection_state():
+                        self.health.is_connected = state.is_connected
+                        break
+                    async for armed in self.drone.telemetry.armed():
+                        self.health.is_armed = armed
+                        break
+                    async for health in self.drone.telemetry.health():
+                        self.health.is_global_position_ok = health.is_global_position_ok
+                        self.health.is_home_position_ok = health.is_home_position_ok
+                        break
+                    async for gps in self.drone.telemetry.gps_info():
+                        self.health.gps_fix_type = gps.fix_type.value
+                        break
+                    async for pos in self.drone.telemetry.position():
+                        self.health.altitude_m = pos.relative_altitude_m
+                        break
+                except Exception as e:
+                    print(f"[调试] global_guard_check 读取错误: {e}")
+                    get_logger().log_message(
+                        "debug", f"global_guard_check 读取错误: {e}", "fail")
 
             if allow_disarmed:
                 self._cached_healthy = (

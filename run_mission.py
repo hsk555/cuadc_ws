@@ -125,6 +125,7 @@ async def main(system_address: str, sim: bool = False,
     interface = PX4Interface(system_address=system_address)
     interface.shared["recorder"] = rec
     interface.shared["vision_worker"] = vision_worker
+    interface.shared["tel_reader"] = tel_reader
 
     # 视觉默认参数 (各状态 enter 时覆盖)
     interface.shared["vision_enabled"] = False

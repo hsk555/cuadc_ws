@@ -274,15 +274,23 @@ class VisionWorker:
                 )
 
                 # ═══ 4. 写入 infer.csv + opencv.csv ═══
-                # recorder 引用通过外部注入 (避免循环导入)
+                # 传入 frame_idx/mono_ns 确保与捕获帧精确对齐 (Worker 异步)
                 rec = getattr(self, "_recorder", None)
                 if rec is not None and self.source:
                     if dets:
                         enriched = self._enrich_dets(dets)
-                        rec.tick_infer(enriched, source=self.source)
+                        rec.tick_infer(enriched, source=self.source,
+                                       frame_idx=frame_idx, mono_ns=mono_ns)
                     if circles:
                         rec.tick_opencv(circles, source=self.source,
-                                        alt_rel_m=self._altitude_m)
+                                        alt_rel_m=self._altitude_m,
+                                        frame_idx=frame_idx, mono_ns=mono_ns)
+                elif self.source:
+                    # recorder 未注入 — 数据丢失
+                    if not hasattr(self, "_warned_no_rec"):
+                        print("[VisionWorker] ⚠ recorder 未注入, "
+                              "infer/opencv 不会写入!")
+                        self._warned_no_rec = True
 
             except Exception as e:
                 print(f"[VisionWorker] 推理异常: {e}", flush=True)

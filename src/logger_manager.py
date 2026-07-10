@@ -78,29 +78,21 @@ class LoggerManager:
             self._start_time = time.monotonic()
             self._csv_file = open(str(self.log_file), "a", newline="")
             self._csv = csv.writer(self._csv_file)
-            self._csv.writerow(["t", "type", "content", "result"])
+            self._csv.writerow([
+                "monotonic_ns", "timestamp", "type", "content", "result"])
             self._csv_file.flush()
             print(f"[日志] 记录到 {self.log_file}")
-
-    def _now(self) -> float:
-        """返回相对于启动时间的秒数。"""
-        if self._session_recorder is not None:
-            return round(
-                (time.monotonic_ns() - self._session_recorder.start_mono_ns) / 1e9,
-                3,
-            )
-        return round(time.monotonic() - self._start_time, 3)
-
-    # ------------------------------------------------------------------
-    # 通用消息日志
-    # ------------------------------------------------------------------
 
     def log_message(self, msg_type: str, content: str, result: str = "ok"):
         """记录一条带类型的消息。"""
         if self._session_recorder is not None:
             self._session_recorder.log_message(msg_type, content, result)
         elif self._csv is not None:
-            self._csv.writerow([self._now(), msg_type, content, result])
+            from datetime import datetime as _dt
+            self._csv.writerow([
+                time.monotonic_ns(), _dt.now().isoformat(),
+                msg_type, content, result,
+            ])
             self._csv_file.flush()
 
     # ------------------------------------------------------------------
