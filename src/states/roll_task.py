@@ -208,7 +208,7 @@ class RollTaskState(BaseState):
             self._hsk_step = "drop"
             print(f"[ROLL_TASK] 调度 HSK: 精细对准 (瓶子 {self._active_bottle})")
             return ExecutionResult(interrupt=AlignPreciseState(
-                bottle_index=self._active_bottle, skip_descend=True))
+                bottle_index=self._active_bottle))
 
         elif self._hsk_step == "drop":
             # DropState 内部判定去向并直接 push PostDropNavState

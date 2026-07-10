@@ -158,7 +158,7 @@ class AlignState(BaseState):
             self._chain_step = "drop"
             print(f"[粗对准] 调度: 精细对准 (瓶子 {self.bottle_index})")
             return ExecutionResult(interrupt=AlignPreciseState(
-                bottle_index=self.bottle_index, skip_descend=True))
+                bottle_index=self.bottle_index))
 
         elif self._chain_step == "drop":
             self._chain_step = "done"

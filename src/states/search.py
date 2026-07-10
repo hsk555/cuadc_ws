@@ -93,9 +93,7 @@ def pixel_to_ned_offset(cx_px: float, cy_px: float, alt_rel_m: float,
                         cx: float = _CX, cy: float = _CY,
                         bucket_h: float = _BUCKET_HEIGHT_M) -> Tuple[float, float]:
     """下视相机像素坐标 → 场地 NED 偏移 (north_m, east_m)。"""
-    z_c = alt_rel_m - bucket_h
-    if z_c <= 0:
-        return (0.0, 0.0)
+    z_c = max(alt_rel_m - bucket_h, 0.01)
     dx = cx_px - cx
     dy = cy_px - cy
     east_m = dx * z_c / fx

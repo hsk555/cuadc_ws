@@ -2,15 +2,14 @@
 精细对准状态 —— 速度视觉伺服 + 角速度稳定检查。
 
 从 interface.shared 读取目标位置（粗定位），
-下降至约 2.5m 后通过 YOLO 实时检测进行精细对准。
+在 DROP_ALIGN_ALTITUDE_M 高度通过 YOLO 实时检测进行精细对准。
+
+上游状态（RollTask / Align）负责下降至投放高度，
+本状态始终从速度伺服阶段开始。
 
 伺服策略:
   距离 > PID_ENGAGE_DISTANCE_M  → P 控制 (NED 偏移 → 速度)
   距离 ≤ PID_ENGAGE_DISTANCE_M  → PID 控制 (像素差 → 速度)
-
-两个子阶段:
-  descend  — 位置控制下降至 DROP_ALIGN_ALTITUDE_M
-  servo    — 视觉伺服 (P 逼近 → PID 精调)
 
 对准完成后将结果写入 shared，返回 done=True，
 由上游状态统一调度下一步（投放）。
@@ -19,13 +18,9 @@
 import math
 import time
 
-from mavsdk.offboard import PositionNedYaw, VelocityNedYaw
+from mavsdk.offboard import VelocityNedYaw
 
 from .base_state import BaseState, ExecutionResult
-from config import (
-    DROP_ALIGN_ALTITUDE_M,
-    DROP_ZONE_DISTANCE_M,
-)
 from pid_velocity import VelocityPID
 from vision.camera import capture_frame_async
 from vision.circle_detector import DEFAULT_CAMERA_MATRIX
@@ -45,9 +40,7 @@ def _pixel_to_ned(cx_px: float, cy_px: float, alt_rel_m: float):
 
     图像上方=场地北，图像右方=场地东。
     """
-    z_c = alt_rel_m - _BUCKET_HEIGHT_M
-    if z_c <= 0:
-        return (0.0, 0.0)
+    z_c = max(alt_rel_m - _BUCKET_HEIGHT_M, 0.01)
     dx = cx_px - _CX
     dy = cy_px - _CY
     east_m = dx * z_c / _FX
@@ -58,14 +51,13 @@ def _pixel_to_ned(cx_px: float, cy_px: float, alt_rel_m: float):
 class AlignPreciseState(BaseState):
     """速度视觉伺服精细对准 + 角速度稳定判断。
 
-    从 shared["drop_targets"] 读取粗定位，下降至 2.5m
-    后用实时 YOLO 检测进行速度伺服:
+    从 shared["drop_targets"] 读取粗定位，在投放高度
+    用实时 YOLO 检测进行速度伺服:
       - 距离 > PID_ENGAGE_DISTANCE_M: P 控制逼近
       - 距离 ≤ PID_ENGAGE_DISTANCE_M: PID 像素级精调
     对准完成后返回 done=True，由上游状态调度投放。
 
-    skip_descend: True 时跳过下降阶段，直接进入速度伺服
-                  (RollTaskState 已将无人机降至 DROP_ALIGN_ALTITUDE_M)。
+    上游状态负责在进入前将无人机降至 DROP_ALIGN_ALTITUDE_M。
     """
 
     # ---- 速度伺服参数 ----
@@ -77,14 +69,13 @@ class AlignPreciseState(BaseState):
     DISTANCE_THRESHOLD = 0.02       # 对准完成距离阈值 (m)
     ALIGN_TIMEOUT = 30.0            # 对准阶段超时 (s)，超时也视为完成
 
-    def __init__(self, bottle_index: int, timeout_s: float = 60,
-                 skip_descend: bool = False):
+    def __init__(self, bottle_index: int, timeout_s: float = 60):
         super().__init__("AlignPrecise", timeout_s)
         self.bottle_index = bottle_index
-        self._skip_descend = skip_descend
 
-        # 子阶段
-        self.phase = "servo" if skip_descend else "descend"
+        # 上游状态已将无人机降至 DROP_ALIGN_ALTITUDE_M，
+        # 本状态始终从速度伺服阶段开始。
+        self.phase = "servo"
         self._target = None           # 缓存的 CylinderTarget
         self._align_start = 0.0
         self._last_detect_time = 0.0
@@ -120,25 +111,13 @@ class AlignPreciseState(BaseState):
 
         self._target = targets[idx]
 
-        if self._skip_descend:
-            # RollTaskState 已将无人机降至 DROP_ALIGN_ALTITUDE_M
-            # 直接进入速度伺服
-            self.phase = "servo"
-            self._align_start = time.monotonic()
-            self._last_detect_time = 0.0
-            print(f"[精细对准] 瓶子 {self.bottle_index}: "
-                  f"跳过下降，直接开始速度伺服")
-        else:
-            # ---- 阶段1: 下降到精细对准高度 ----
-            sp = interface.field_to_ned(
-                DROP_ZONE_DISTANCE_M + self._target.ned_offset[0],
-                self._target.ned_offset[1],
-                DROP_ALIGN_ALTITUDE_M,
-            )
-            interface.update_setpoint(sp)
-            self.phase = "descend"
-            print(f"[精细对准] 瓶子 {self.bottle_index}: "
-                  f"下降至 {DROP_ALIGN_ALTITUDE_M:.1f}m")
+        # 上游状态已将无人机降至 DROP_ALIGN_ALTITUDE_M，
+        # 直接进入速度伺服
+        self.phase = "servo"
+        self._align_start = time.monotonic()
+        self._last_detect_time = 0.0
+        print(f"[精细对准] 瓶子 {self.bottle_index}: "
+              f"开始速度伺服")
 
     async def execute(self, interface):
         if self.is_timed_out():
@@ -149,29 +128,10 @@ class AlignPreciseState(BaseState):
         if self._target is None:
             return ExecutionResult(done=True)
 
-        if self.phase == "descend":
-            return await self._do_descend(interface)
-        elif self.phase == "servo":
-            return await self._do_servo(interface)
-        return ExecutionResult()
+        return await self._do_servo(interface)
 
     # ------------------------------------------------------------------
-    # 阶段 1: 下降
-    # ------------------------------------------------------------------
-
-    async def _do_descend(self, interface):
-        """等待高度降至 DROP_ALIGN_ALTITUDE_M。"""
-        alt = await interface.get_altitude()
-        if alt <= DROP_ALIGN_ALTITUDE_M + 0.3:
-            self.phase = "servo"
-            self._align_start = time.monotonic()
-            self._last_detect_time = 0.0
-            print(f"[精细对准] 瓶子 {self.bottle_index}: "
-                  f"到达 {alt:.1f}m, 开始速度伺服")
-        return ExecutionResult()
-
-    # ------------------------------------------------------------------
-    # 阶段 2: 速度视觉伺服
+    # 速度视觉伺服
     # ------------------------------------------------------------------
 
     async def _do_servo(self, interface):
@@ -284,8 +244,11 @@ class AlignPreciseState(BaseState):
                 v_north *= self.MAX_VEL / speed
                 v_east *= self.MAX_VEL / speed
 
+        # 场地 NED → 真北 NED 旋转（与 roll_task / align 保持一致）
+        v_north_rot, v_east_rot = self._rotate_offset(
+            v_north, v_east, interface.FIELD_YAW_DEG)
         interface.update_velocity_setpoint(
-            VelocityNedYaw(v_north, v_east, 0.0, interface.FIELD_YAW_DEG))
+            VelocityNedYaw(v_north_rot, v_east_rot, 0.0, interface.FIELD_YAW_DEG))
 
         mode = "PID" if self._pid_engaged else "P"
         print(f"[精细对准] 调整中[{mode}] "
@@ -294,3 +257,16 @@ class AlignPreciseState(BaseState):
               f"速度:({v_north:+.2f},{v_east:+.2f})m/s "
               f"距离:{distance:.3f}m")
         return ExecutionResult()
+
+    # ------------------------------------------------------------------
+    # 工具
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _rotate_offset(offset_north: float, offset_east: float,
+                       yaw_deg: float):
+        """场地 NED 偏移 → 真北 NED 偏移（二维旋转）。"""
+        theta = math.radians(yaw_deg)
+        dn = offset_north * math.cos(theta) - offset_east * math.sin(theta)
+        de = offset_north * math.sin(theta) + offset_east * math.cos(theta)
+        return dn, de
