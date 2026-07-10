@@ -103,6 +103,13 @@ def pixel_to_ned_offset(cx_px: float, cy_px: float, alt_rel_m: float,
     return (north_m, east_m)
 
 
+# 占位 — 后续替换为真实视觉代码
+def Visual_Check_R(detected_diameter_m: float) -> bool:
+    """临时: 仅根据 YOLO+Circle 的直径估算判断是否为目标桶。"""
+    dia_cm = detected_diameter_m * 100
+    return abs(dia_cm - 15) <= EPSILON_DIAMETER_CM or abs(dia_cm - 20) <= EPSILON_DIAMETER_CM
+
+
 def _field_dist(a: PositionNedYaw, b: PositionNedYaw) -> float:
     """两个 field 坐标之间的水平距离 (m)。"""
     return math.hypot(a.north_m - b.north_m, a.east_m - b.east_m)
@@ -131,7 +138,7 @@ class SearchState(BaseState):
         super().__init__("Search", timeout_s)
         self._rect_waypoints: list[PositionNedYaw] = []
         self._wp_index = 0
-        self._original_params: Optional[dict] = None  # 原始 PX4 限速参数
+        self._original_vel_max: Optional[float] = None
 
         # 两阶段控制
         self.phase: str = "patrol"          # "patrol" | "investigate"
@@ -139,6 +146,7 @@ class SearchState(BaseState):
         self.P2: Optional[PositionNedYaw] = None   # 已验证桶
         self.P3: Optional[PositionNedYaw] = None   # 已排除桶
         self._investigate_target: Optional[PositionNedYaw] = None
+        self._investigate_diameter: float = -1.0   # patrol 时缓存的直径
         self._returning_to_p1: bool = False        # 拒桶后正在返回 P1
 
         # 视觉
@@ -299,14 +307,54 @@ class SearchState(BaseState):
             self.phase = "patrol"
             return ExecutionResult()
 
-        # 3) 到达桶上方 → 运行 OpenCV 管道验证 (YOLO → Canny → Contour+fitEllipse)
-        ok = await self._visual_check(interface)
+        # 3) 到达桶上方 → 重新视觉检测，计算精确桶坐标 + 直径
+        fresh_pos = None
+        fresh_dia = -1.0
+        if self.pipeline is not None:
+            try:
+                alt = await interface.get_altitude()
+                frame = await capture_frame_async()
+                results = self.pipeline.process_frame(frame, alt_rel_m=alt)
+
+                drone_field = await self._drone_field_pos(interface)
+
+                for r in results:
+                    if not r["edge_success"]:
+                        continue
+                    circle = r["circle"]
+                    off_n, off_e = pixel_to_ned_offset(
+                        circle.cx_px, circle.cy_px, alt)
+                    bucket_pos = PositionNedYaw(
+                        drone_field.north_m + off_n,
+                        drone_field.east_m  + off_e,
+                        0.0, 0.0,
+                    )
+                    # 取距离 investigate_target 最近的桶
+                    if fresh_pos is None or _field_dist(bucket_pos, self._investigate_target) < _field_dist(fresh_pos, self._investigate_target):
+                        fresh_pos = bucket_pos
+                        fresh_dia = r["diameter_m"]
+            except Exception as e:
+                print(f"[搜索] investigate 视觉异常: {e}", flush=True)
+
+        if fresh_pos is not None:
+            dia_m = fresh_dia
+            actual_pos = fresh_pos
+            print(f"[搜索] 重新检测: 桶@field({actual_pos.north_m:.1f},{actual_pos.east_m:.1f}) "
+                  f"直径={dia_m*100:.1f}cm", flush=True)
+        else:
+            # 视觉失败，回退到 patrol 时的缓存
+            dia_m = self._investigate_diameter
+            actual_pos = self._investigate_target
+            print(f"[搜索] 视觉失败，回退到缓存位置", flush=True)
+
+        # 4) 验证直径
+        ok = Visual_Check_R(dia_m) if dia_m > 0 else False
 
         if ok:
             # ---- 匹配成功 ----
             is_second_bottle = (self.P2 is not None)
 
-            self.P2 = self._investigate_target
+            self.P2 = actual_pos
             print(f"[搜索] 验证通过 → P2=({self.P2.north_m:.1f},{self.P2.east_m:.1f})",
                   flush=True)
 
@@ -323,7 +371,7 @@ class SearchState(BaseState):
 
         else:
             # ---- 不匹配 → 标记 P3, 飞回 P1 ----
-            self.P3 = self._investigate_target
+            self.P3 = actual_pos
             print(f"[搜索] 验证失败 → P3=({self.P3.north_m:.1f},{self.P3.east_m:.1f})",
                   flush=True)
 

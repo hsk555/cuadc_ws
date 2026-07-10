@@ -9,13 +9,15 @@
 import asyncio
 import time
 
+from mavsdk.offboard import PositionNedYaw
 from interface import PX4Interface
 from config import CRUISE_ALTITUDE_M, FSM_LOOP_HZ, MAX_STACK_DEPTH
 from logger_manager import get_logger
 from states.base_state import BaseState
 from states.transit import TransitState
-from states.search import SearchState
+from states.land_in_place import LandInPlaceState
 from states.land import PrecisionLandState
+from states.search import SearchState
 
 
 class MissionFSM:
@@ -35,17 +37,18 @@ class MissionFSM:
         起飞已由 PX4 内建 takeoff 在 FSM 启动前完成。
 
         栈顶（list[-1]）先执行，完成弹出后下一层接管。
-        所以构建顺序与执行顺序相反：
-            LandInPlace（栈底，最后执行）
-            Search（巡逻搜索+触发 RollTask/Recon）
-            Transit（栈顶，先飞到投放区）
+        所以构建顺序与执行顺序相反
         """
         from states.search import SearchState
 
         self._stack = [
-            PrecisionLandState(timeout_s=60),                                # 栈底 — 最后 (RTL)
-            SearchState(timeout_s=120),                                     # 巡逻搜索
-            TransitState(north=30.0, east=0.0, up=5.0, speed=5.0, timeout_s=30),  # 飞往投放区
+            PrecisionLandState(timeout_s=30),
+            SearchState(timeout_s=60),                             
+            TransitState(
+                target=PositionNedYaw(
+                    31.0, 0.0, -CRUISE_ALTITUDE_M, 0.0   # 场地坐标 → field_to_ned 旋转后发送
+                ), speed=5.0, timeout_s=30),
+
             ]
 
     # ------------------------------------------------------------------

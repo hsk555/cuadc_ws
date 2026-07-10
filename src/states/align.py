@@ -17,6 +17,8 @@ import math
 
 from mavsdk.offboard import PositionNedYaw, VelocityNedYaw
 
+from mavsdk.offboard import PositionNedYaw
+
 from .base_state import BaseState, ExecutionResult
 from .align_precise import AlignPreciseState
 from .drop import DropState
