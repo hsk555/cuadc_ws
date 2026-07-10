@@ -65,13 +65,13 @@ class CvVideoWriter:
 # GStreamer NVENC 硬件编码器 (Jetson)
 # ---------------------------------------------------------------------------
 
-# GStreamer 管道模板 — 禁止在 appsrc 上设置 format=RGBA，
-# 因为 RGBA 的 A 通道在全 0 时会被 nvvidconv 误读为全透明而导致黑色输出。
-# 采用 BGR 输入 + videoconvert 转 NV12 的路径，与旧 recorder.py 验证一致。
+# GStreamer 管道模板 — CUADC time_recorder.py 验证管线。
+# appsrc 输入 RGBA → nvvidconv 硬件转 NV12(NVMM) → nvv4l2h264enc 硬件编码。
+# 关键: nvv4l2h264enc 需要 NVMM (硬件内存), 不能用 videoconvert (系统内存 NV12)。
 GST_PIPELINE = (
-    "appsrc name=src is-live=true block=true max-buffers=2 ! "
-    "video/x-raw,format=BGR,width={width},height={height},framerate={fps}/1 ! "
-    "videoconvert ! video/x-raw,format=NV12 ! "
+    "appsrc name=src is-live=true block=true max-buffers=2 "
+    "caps=video/x-raw,format=RGBA,width={width},height={height},framerate={fps}/1 ! "
+    "nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! "
     "nvv4l2h264enc name=enc bitrate={bitrate} "
     "maxperf-enable=true ! "
     "video/x-h264,stream-format=avc,alignment=au ! "
@@ -139,21 +139,22 @@ class GstH264Writer:
 
         print(f"[视频] GStreamer 管道已启动 → {self.output_path}")
 
-    def write(self, frame: np.ndarray):
+    def write(self, frame_bgr: np.ndarray):
         """
         写入一帧 (BGR ndarray)。
 
-        GStreamer appsrc 需要原始字节数据。传入 BGR 帧，
-        由管道内 videoconvert 转为 NV12 后送入硬件编码器。
+        管线需要 RGBA 输入 (nvvidconv 要求)。BGR→RGBA 转换后推送。
         """
         if self._appsrc is None:
             return
 
-        h, w = frame.shape[:2]
+        h, w = frame_bgr.shape[:2]
         if (w, h) != (self.width, self.height):
-            frame = cv2.resize(frame, (self.width, self.height))
+            frame_bgr = cv2.resize(frame_bgr, (self.width, self.height))
 
-        data = frame.tobytes()
+        # VIC 硬件需要 RGBA (已验证: BGR→nvvidconv 会失败)
+        rgba = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA)
+        data = rgba.tobytes()
         buf = self._make_buffer(data)
         self._appsrc.emit("push-buffer", buf)
 

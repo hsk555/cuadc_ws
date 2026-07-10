@@ -66,7 +66,7 @@ class MissionFSM:
     # 主循环
     # ------------------------------------------------------------------
 
-    async def run(self, vision_worker=None):
+    async def run(self, vision_worker=None, tel_reader=None):
         """
         主状态机循环。
 
@@ -110,9 +110,9 @@ class MissionFSM:
                 return
 
             # ═══════════════════════════════════════════════════
-            # 系统层: 相机 → 视频 → 推理入队 → 结果同步
+            # 系统层: 遥测日志 → 相机 → 视频 → 推理入队 → 结果同步
             # ═══════════════════════════════════════════════════
-            await self._system_tick(vision_worker)
+            await self._system_tick(vision_worker, tel_reader)
 
             # ═══════════════════════════════════════════════════
             # 状态执行
@@ -177,31 +177,40 @@ class MissionFSM:
     # 系统层视觉管线
     # ------------------------------------------------------------------
 
-    async def _system_tick(self, vision_worker):
+    async def _system_tick(self, vision_worker, tel_reader=None):
         """
-        每 tick 执行: 捕获帧 → 写视频 → 推理入队 → 同步结果到 shared。
+        每 tick 执行: 遥测日志 → 捕获帧 → 写视频 → 推理入队 → 结果同步。
 
+        遥测通过 TelemetryReader.snapshot() O(1) 获取 (后台线程持续缓存)。
         视频录制全飞行周期无条件执行。
         推理仅当 vision_enabled=True 时入队。
         """
         rec = self.interface.shared.get("recorder")
 
+        # ═══ 遥测日志 (CUADC 模式: 后台线程缓存 → O(1) 快照) ═══
+        if rec and tel_reader is not None:
+            try:
+                from telemetry_reader import build_telem_row
+                snap = tel_reader.snapshot()
+                if snap:  # 有数据才写 (避免启动初期空快照)
+                    telem = build_telem_row(snap)
+                    rec.tick_telem(telem)
+            except Exception:
+                pass  # 遥测读取失败不影响飞行
+
+        # ═══ 视觉管线 ═══
         if vision_worker is None:
             return
 
         vision_enabled = self.interface.shared.get("vision_enabled", False)
 
         try:
-            # 1. 捕获帧
             frame = await vision_worker.capture()
-
-            # 2. 写视频 (全周期)
             if rec:
                 rec.write_video(frame)
                 rec.advance_frame()
                 self._system_frame_idx = rec.frame_idx
 
-            # 3. 推理入队 (仅当状态开启了 vision)
             if vision_enabled:
                 vision_worker.set_altitude(
                     self.interface.health.altitude_m)
@@ -210,19 +219,15 @@ class MissionFSM:
                     frame_idx=self._system_frame_idx,
                     mono_ns=time.monotonic_ns(),
                 )
-
         except Exception as e:
             print(f"[系统层] 视觉捕获异常: {e}", flush=True)
 
-        # 4. 同步推理结果到 shared (无论 vision 是否开启,
-        #    保证状态退出后 shared 被清空, 后续状态不读到旧数据)
+        # 同步推理结果到 shared
         latest = vision_worker.latest
         if vision_enabled and latest.frame_idx >= 0:
             self.interface.shared["latest_dets"] = latest.dets
             self.interface.shared["latest_circles"] = latest.circles
             self.interface.shared["latest_frame_idx"] = latest.frame_idx
-
-            # 推理延迟
             lag = self._system_frame_idx - latest.frame_idx
             self.interface.shared["vision_lag"] = lag
             if lag > VISION_DETECT_FRAME_LAG_WARN:
@@ -307,10 +312,14 @@ class MissionFSM:
         return False
 
     async def _handle_unhealthy(self, reason: str):
+        detail = self.interface.health.health_detail()
         print(f"[紧急] 全局健康检查失败: {reason}")
+        print(f"[紧急] 健康详情: {detail}")
         print("[紧急] 触发 RTL 返航 —— PX4 将自主爬升、返航、降落")
         get_logger().log_message(
-            "emergency", f"全局健康检查失败: {reason}", "fail")
+            "emergency",
+            f"全局健康检查失败: {reason} | 详情: {detail}",
+            "fail")
         get_logger().log_message(
             "emergency", "触发 RTL 返航 —— PX4 将自主爬升、返航、降落")
         self._stack.clear()

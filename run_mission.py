@@ -105,7 +105,22 @@ async def main(system_address: str, sim: bool = False,
             vision_worker = None
 
     # ═══════════════════════════════════════════════════════
-    # 3. 初始化通信层
+    # 3. 遥测读取器 — 后台独立 MAVSDK 连接 (CUADC 验证模式)
+    # ═══════════════════════════════════════════════════════
+    tel_reader = None
+    try:
+        from telemetry_reader import TelemetryReader
+        tel_reader = TelemetryReader(system_address)
+        tel_reader.start()
+        time.sleep(1.0)   # 给 MAVSDK 连接建立时间
+        rec.log_message("info", "TelemetryReader 已启动")
+    except Exception as e:
+        print(f"[警告] TelemetryReader 启动失败: {e}")
+        rec.log_message("warning",
+                        f"TelemetryReader 启动失败: {e}", "fail")
+
+    # ═══════════════════════════════════════════════════════
+    # 4. 初始化通信层
     # ═══════════════════════════════════════════════════════
     interface = PX4Interface(system_address=system_address)
     interface.shared["recorder"] = rec
@@ -126,7 +141,8 @@ async def main(system_address: str, sim: bool = False,
         rec.log_event("mission_start", sim=sim,
                       address=system_address,
                       vision=enable_vision)
-        await fsm.run(vision_worker=vision_worker)
+        await fsm.run(vision_worker=vision_worker,
+                      tel_reader=tel_reader)
         rec.log_event("mission_complete")
         rec.log_message("info", "任务正常完成")
 
@@ -166,6 +182,10 @@ async def main(system_address: str, sim: bool = False,
         # 4. 安全收尾 — 日志必定保存
         # ═══════════════════════════════════════════════════
         interface.stop_heartbeat()
+        print("[信息] 正在停止遥测读取器...")
+        if tel_reader:
+            tel_reader.stop()
+
         print("[信息] 正在停止视觉 Worker...")
         if vision_worker:
             try:
