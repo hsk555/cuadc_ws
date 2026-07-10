@@ -38,6 +38,8 @@ class MissionFSM:
     def __init__(self, interface: PX4Interface):
         self.interface = interface
         self._stack: list[BaseState] = []
+        self._prev_source = ""           # 当前视觉来源 (用于 source 切换检测)
+        self._system_frame_idx = 0       # 系统层帧计数器
 
         # 注册不健康回调
         interface._on_unhealthy = self._handle_unhealthy
@@ -56,6 +58,7 @@ class MissionFSM:
 
         self._stack = [
             PrecisionLandState(timeout_s=30),
+            ReconState(timeout_s=60),
             SearchState(timeout_s=60),
             TransitState(
                 target=PositionNedYaw(

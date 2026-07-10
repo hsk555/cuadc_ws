@@ -15,6 +15,7 @@ from .base_state import BaseState, ExecutionResult
 from .post_drop_nav import PostDropNavState
 from .recon import ReconState
 from .align_precise import _compute_preset_points
+from config import YOLO_CONFIDENCE_THRESHOLD, CIRCLE_CONF_THRESHOLD
 from vision.camera import capture_frame_async
 from vision.pipeline import VisionPipeline
 
@@ -34,8 +35,8 @@ class DropState(BaseState):
         try:
             self._pipeline = VisionPipeline(
                 model_path=None,
-                yolo_conf=0.5,
-                circle_conf_threshold=0.3,
+                yolo_conf=YOLO_CONFIDENCE_THRESHOLD,
+                circle_conf_threshold=CIRCLE_CONF_THRESHOLD,
             )
         except Exception as e:
             print(f"[投放] VisionPipeline 初始化失败: {e}", flush=True)

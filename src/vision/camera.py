@@ -44,6 +44,7 @@ import config
 _camera: Optional[cv2.VideoCapture] = None
 _camera_params = None           # CameraParams 实例
 _undistort_maps: Optional[Tuple[np.ndarray, np.ndarray]] = None
+_capture_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
 
 # 当前分辨率 (open_camera 后确定)
 _frame_width: int = 0
@@ -192,16 +193,26 @@ def preprocess(frame: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
+def _get_capture_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """获取持久化的相机捕获线程池 (懒初始化)。"""
+    global _capture_executor
+    if _capture_executor is None:
+        _capture_executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="cam_capture"
+        )
+    return _capture_executor
+
+
 async def capture_frame_async() -> np.ndarray:
-    """在线程池中异步捕获一帧 BGR 图像。"""
+    """在线程池中异步捕获一帧 BGR 图像 (复用持久线程池)。"""
     global _camera
 
     if _camera is None or not _camera.isOpened():
         open_camera()
 
     loop = asyncio.get_running_loop()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        ret, frame = await loop.run_in_executor(executor, _camera.read)
+    ret, frame = await loop.run_in_executor(
+        _get_capture_executor(), _camera.read)
     if not ret:
         raise RuntimeError("相机帧捕获失败")
     return frame
@@ -213,12 +224,15 @@ async def capture_frame_async() -> np.ndarray:
 
 
 def release_camera():
-    """释放相机资源。"""
-    global _camera
+    """释放相机资源和捕获线程池。"""
+    global _camera, _capture_executor
     if _camera is not None:
         _camera.release()
         _camera = None
-        print("[CAM] 已释放")
+    if _capture_executor is not None:
+        _capture_executor.shutdown(wait=False)
+        _capture_executor = None
+    print("[CAM] 已释放")
 
 
 # ---------------------------------------------------------------------------

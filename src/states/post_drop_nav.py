@@ -18,7 +18,7 @@ import time
 from mavsdk.offboard import PositionNedYaw
 
 from .base_state import BaseState, ExecutionResult
-from .recon import RECON_FORWARD_M, RECON_RIGHT_HALF
+from .recon import RECON_START_DISTANCE_M, RECON_RIGHT_HALF
 from config import CRUISE_ALTITUDE_M, TRANSIT_SPEED_MPS
 
 
@@ -95,7 +95,7 @@ class PostDropNavState(BaseState):
             # 侦察区扫描起点 (场地坐标 → NED)
             # field_to_ned(north=forward, east=right, up=height)
             target_ned = interface.field_to_ned(PositionNedYaw(
-                RECON_FORWARD_M, -RECON_RIGHT_HALF, -CRUISE_ALTITUDE_M, 0.0))
+                RECON_START_DISTANCE_M, -RECON_RIGHT_HALF, -CRUISE_ALTITUDE_M, 0.0))
         else:
             # 中断点: 优先读 return_pos (新 search), 回退 position_left
             return_pos = interface.shared.get("return_pos")

@@ -34,15 +34,14 @@ FIELD_YAW_DEG = 90.0
 # ---------------------------------------------------------------------------
 # 飞行参数
 # ---------------------------------------------------------------------------
-CRUISE_ALTITUDE_M = 5.0          # 起飞后的安全巡航高度(uncertain)
+CRUISE_ALTITUDE_M = 3.0          # 起飞后的安全巡航高度(uncertain)
 DROP_ZONE_DISTANCE_M = 30.0      # 起飞点到投掷区前缘的距离
 DROP_ZONE_HALF_N_M = 2.5        # 投掷区 N 方向半长（5m/2）
-RECON_ZONE_DISTANCE_M = 55.0     # 起飞点到侦察区的距离
-DROP_ALIGN_ALTITUDE_M = 2.5      # 圆柱体上方精细对准高度
-RECON_ALTITUDE_M = 5.0           # 侦察扫描高度
+RECON_ZONE_DISTANCE_M = 55.0     # 起飞点到侦察区前缘距离
+DROP_ALIGN_ALTITUDE_M = 1.5      # 圆柱体上方精细对准+投放高度
+RECON_ALTITUDE_M = 3.0           # 侦察扫描高度
 RECON_SPEED_MPS = 1.0            # 侦察扫描速度
-LAND_START_ALTITUDE_M = 5.0      # 开始降落序列时的高度
-LAND_SAFE_ALTITUDE_M = 2.0       # 低于此高度时使用慢速下降(unused)
+RTL_RETURN_ALT_M = 5.0           # RTL 返航高度
 TRANSIT_SPEED_MPS = 3.0          # 区域间巡航速度
 SEARCH_SPEED_MPS = 1.0              # 搜索矩形航线飞行速度
 ARRIVAL_REL_THRESHOLD = 0.05        # 航点到达判据：剩余距离 < 航段长度×此值即认为到达
@@ -68,7 +67,6 @@ ALIGN_THRESHOLD_M = 0.05           # 视觉伺服对准阈值
 ARRIVAL_THRESHOLD_M = 0.5          # 到达航点的距离判定阈值
 SEARCH_TIMEOUT_S = 3.0             # 目标重捕获超时(超时改成在状态时长处理)
 VISUAL_SERVO_KP = 0.5              # 视觉伺服 P 控制器增益
-LAND_DESCEND_RATE_MPS = 0.3        # 降落时的正常下降速率
 DROP_ALTITUDE_M = 5.0              # 投掷阶段粗略接近高度
 DROP_SERVO_CHANNEL = 1             # 投放舵机 AUX 通道号
 USE_SERVO = True                   # 是否启用舵机 (False 时模拟投桶，便于调试)

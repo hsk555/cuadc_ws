@@ -46,7 +46,7 @@ class TransitState(BaseState):
     ARRIVE_DISTANCE_M = 1.0
 
     def __init__(self, target: PositionNedYaw,
-                 speed: float = 5.0, timeout_s: float = 60):
+                 speed: float = 3.0, timeout_s: float = 60):
         super().__init__("Transit", timeout_s)
         self.target = target   # PositionNedYaw（场地坐标系）
         self.speed = speed

@@ -25,6 +25,7 @@ from .base_state import BaseState, ExecutionResult
 from config import (
     DROP_ALIGN_ALTITUDE_M,
     DROP_ZONE_DISTANCE_M,
+    BUCKET_HEIGHT_M,
 )
 from pid_velocity import VelocityPID
 from vision.camera import capture_frame_async
@@ -37,7 +38,6 @@ _FX = float(DEFAULT_CAMERA_MATRIX[0, 0])
 _FY = float(DEFAULT_CAMERA_MATRIX[1, 1])
 _CX = float(DEFAULT_CAMERA_MATRIX[0, 2])
 _CY = float(DEFAULT_CAMERA_MATRIX[1, 2])
-_BUCKET_HEIGHT_M = 0.30
 WATER_BOTTLE_OFFSET_M = 0.056   # 水瓶距相机中心偏移 (m), +向上/+向右
 DROP_ZONE_DIAMETER_M = 0.06     # 投放范围直径 (m)
 
@@ -49,7 +49,7 @@ def _compute_preset_points(alt_rel_m: float):
       B1 = 中心上方 5.6cm, B2 = 中心下方 5.6cm
       投放范围圆直径 = 6cm
     """
-    water_z = alt_rel_m - _BUCKET_HEIGHT_M   # 相机到桶口距离
+    water_z = alt_rel_m - BUCKET_HEIGHT_M   # 相机到桶口距离
     if water_z <= 0:
         return (-1, -1), (-1, -1), 0
     offset_px = (WATER_BOTTLE_OFFSET_M * _FY) / water_z
@@ -64,7 +64,7 @@ def _pixel_to_ned(cx_px: float, cy_px: float, alt_rel_m: float):
 
     图像上方=场地北，图像右方=场地东。
     """
-    z_c = alt_rel_m - _BUCKET_HEIGHT_M
+    z_c = alt_rel_m - BUCKET_HEIGHT_M
     if z_c <= 0:
         return (0.0, 0.0)
     dx = cx_px - _CX
@@ -84,7 +84,7 @@ class AlignPreciseState(BaseState):
     对准完成后返回 done=True，由上游状态调度投放。
 
     skip_descend: True 时跳过下降阶段，直接进入速度伺服
-                  (RollTaskState 已将无人机降至 DROP_ALIGN_ALTITUDE_M)。
+                  (上游状态已将无人机降至 DROP_ALIGN_ALTITUDE_M)。
     """
 
     # ---- 速度伺服参数 ----
@@ -140,7 +140,7 @@ class AlignPreciseState(BaseState):
         self._target = targets[idx]
 
         if self._skip_descend:
-            # RollTaskState 已将无人机降至 DROP_ALIGN_ALTITUDE_M
+            # 上游状态已将无人机降至 DROP_ALIGN_ALTITUDE_M
             # 直接进入速度伺服
             self.phase = "servo"
             self._align_start = time.monotonic()

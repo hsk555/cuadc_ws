@@ -29,7 +29,7 @@ from config import (RECON_ALTITUDE_M, RECON_SPEED_MPS,
                     ARRIVAL_THRESHOLD_M)
 
 # ── 侦察航线几何 ────────────────────────────────────
-RECON_FORWARD_M = 59.0          # 扫描中心前向距离 (m)
+RECON_START_DISTANCE_M = 59.0   # 起飞点到侦察扫描起点距离 (m)
 RECON_RIGHT_HALF = 3.0          # 半宽 (m), 总宽 6m
 RECON_LINE_SPACING = 3.0        # 双线间距 (m)
 RECON_POST_HOVER_S = 1.0        # 扫描后悬停 (s)
@@ -57,7 +57,7 @@ class ReconState(BaseState):
     async def enter(self, interface):
         await super().enter(interface)
 
-        fwd = RECON_FORWARD_M
+        fwd = RECON_START_DISTANCE_M
         half = RECON_RIGHT_HALF
         gap = RECON_LINE_SPACING
         alt = -(RECON_ALTITUDE_M)  # down 为正

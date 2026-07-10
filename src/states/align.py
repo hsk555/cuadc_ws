@@ -17,8 +17,6 @@ import math
 
 from mavsdk.offboard import PositionNedYaw, VelocityNedYaw
 
-from mavsdk.offboard import PositionNedYaw
-
 from .base_state import BaseState, ExecutionResult
 from .align_precise import AlignPreciseState
 from .drop import DropState
@@ -28,6 +26,8 @@ from config import (
     ARRIVAL_THRESHOLD_M,
     BUCKET_HEIGHT_M,
     VISUAL_SERVO_KP,
+    EPSILON_DIAMETER_CM,
+    YOLO_CONFIDENCE_THRESHOLD, CIRCLE_CONF_THRESHOLD,
 )
 from vision.camera import capture_frame_async
 from vision.circle_detector import DEFAULT_CAMERA_MATRIX
@@ -55,8 +55,8 @@ class AlignState(BaseState):
         # ---- 视觉流水线 (与 search.py 一致的 OpenCV 管道) ----
         self._pipeline = VisionPipeline(
             model_path=None,
-            yolo_conf=0.5,
-            circle_conf_threshold=0.3,
+            yolo_conf=YOLO_CONFIDENCE_THRESHOLD,
+            circle_conf_threshold=CIRCLE_CONF_THRESHOLD,
         )
         # 相机内参 — 用于 pixel→NED
         self._fx = float(DEFAULT_CAMERA_MATRIX[0, 0])
@@ -88,7 +88,8 @@ class AlignState(BaseState):
                 if not r["edge_success"]:
                     continue
                 dia_cm = r["diameter_m"] * 100
-                if not (abs(dia_cm - 15) < 2 or abs(dia_cm - 20) < 2):
+                if not (abs(dia_cm - 15) < EPSILON_DIAMETER_CM
+                        or abs(dia_cm - 20) < EPSILON_DIAMETER_CM):
                     continue
                 circle = r["circle"]
                 z_c = alt - BUCKET_HEIGHT_M
