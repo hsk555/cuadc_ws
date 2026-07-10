@@ -16,6 +16,9 @@ class PrecisionLandState(BaseState):
     async def enter(self, interface):
         await super().enter(interface)
         from config import TRANSIT_SPEED_MPS
+        # ---- 解除航向锁定, 恢复默认前方朝向 ----
+        interface._yaw_override = None
+        print(f"[降落] 解除航向锁定, 恢复默认朝向 {interface.FIELD_YAW_DEG:.1f}°")
         # ---- RTL 前设置返航参数 ----
         await interface.drone.param.set_param_float("MPC_XY_CRUISE", 3.0)
         await interface.drone.param.set_param_float("MPC_XY_VEL_MAX", 3.0)

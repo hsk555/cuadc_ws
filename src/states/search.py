@@ -67,11 +67,8 @@ from config import (
     SEARCH_RECT_CENTER_N_M, SEARCH_RECT_CENTER_E_M,
 )
 from vision.camera import capture_frame_async
-from .align_precise import AlignPreciseState
-from .drop import DropState
-from .post_drop_nav import PostDropNavState
-from .recon import ReconState
 from vision.circle_detector import DEFAULT_CAMERA_MATRIX
+from vision.pipeline import VisionPipeline
 
 if TYPE_CHECKING:
     from interface import PX4Interface
@@ -198,7 +195,7 @@ class SearchState(BaseState):
         self._wp_index = 0
 
         target = interface.field_to_ned(self._rect_waypoints[0])
-        self._original_vel_max = await interface.start_position_flight(
+        self._original_params = await interface.start_position_flight(
             target, SEARCH_SPEED_MPS)
 
         print(f"[搜索] 矩形航线, {len(self._rect_waypoints)} 航点, "
