@@ -57,6 +57,11 @@ class ReconState(BaseState):
     async def enter(self, interface):
         await super().enter(interface)
 
+        # 侦察已由 DropState 链执行过，跳过
+        if interface.shared.get("recon_done"):
+            self.is_completed = True
+            return
+
         fwd = RECON_START_DISTANCE_M
         half = RECON_RIGHT_HALF
         gap = RECON_LINE_SPACING
@@ -103,6 +108,9 @@ class ReconState(BaseState):
               flush=True)
 
     async def execute(self, interface):
+        if self.is_completed:
+            return ExecutionResult(done=True)
+
         if self.is_timed_out():
             self.error = "侦察超时"
             return ExecutionResult(done=True)
@@ -191,5 +199,6 @@ class ReconState(BaseState):
         return ExecutionResult()
 
     async def exit(self, interface):
+        interface.shared["recon_done"] = True
         await interface.restore_cruise_speed(self._original_vel_max)
         await super().exit(interface)

@@ -61,7 +61,7 @@ SEARCH_RECT_CENTER_E_M = 0.0                    # 搜索矩形中心 E 坐标
 # ---------------------------------------------------------------------------
 OFFBOARD_HEARTBEAT_HZ = 20         # offboard 设定值发送频率（须 >= 2 Hz）
 FSM_LOOP_HZ = 20                   # 状态机主循环频率
-MAX_STACK_DEPTH = 5                # 状态栈最大深度（防止无限抢占）
+MAX_STACK_DEPTH = 7                # 状态栈最大深度（最深路径: Land/Recon/Search/Align/Drop/PostDropNav = 6层）
 TAKEOFF_COMPLETE_THRESHOLD = 0.05  # 起飞完成判据：相对误差小于此值即认为到达目标高度
 ALIGN_THRESHOLD_M = 0.05           # 视觉伺服对准阈值
 ARRIVAL_THRESHOLD_M = 0.5          # 到达航点的距离判定阈值

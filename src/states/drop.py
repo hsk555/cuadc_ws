@@ -45,8 +45,7 @@ class DropState(BaseState):
                 await asyncio.sleep(0.5)
                 await interface.set_actuator(self.bottle_index, -1.0)
                 print(f"[投放] 瓶子 {self.bottle_index}: 已释放")
-                if self.bottle_index == 1:
-                    interface.shared["bottle_1_deployed"] = True
+                interface.shared[f"bottle_{self.bottle_index}_deployed"] = True
                 self._dropped = True
 
                 # 投放完成 → 推 PostDropNav

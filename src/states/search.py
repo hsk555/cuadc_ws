@@ -208,6 +208,12 @@ class SearchState(BaseState):
             self.error = "搜索超时"
             return ExecutionResult(done=True)
 
+        # 两个桶都已投放 → 直接退出，让 ReconState 接管
+        if (interface.shared.get("bottle_1_deployed")
+                and interface.shared.get("bottle_2_deployed")):
+            self.is_completed = True
+            return ExecutionResult(done=True)
+
         if self.phase == "patrol":
             return await self._do_patrol(interface)
         else:
