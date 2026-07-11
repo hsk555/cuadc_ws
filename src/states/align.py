@@ -9,6 +9,8 @@
   [下游链]         → descend → fine_align → drop
   done             → SearchState resume
 
+视觉: 消费系统层 VisionWorker 后台推理结果 (shared["latest_circles"])。
+
 参数:
   bottle_index: 1 或 2，由 SearchState 传入
 """
@@ -20,18 +22,14 @@ from mavsdk.offboard import PositionNedYaw, VelocityNedYaw
 from .base_state import BaseState, ExecutionResult
 from .align_precise import AlignPreciseState
 from .drop import DropState
+from .search import pixel_to_ned_offset
 from config import (
     DROP_ALIGN_ALTITUDE_M,
     ALIGN_THRESHOLD_M,
     ARRIVAL_THRESHOLD_M,
-    BUCKET_HEIGHT_M,
     VISUAL_SERVO_KP,
     EPSILON_DIAMETER_CM,
-    YOLO_CONFIDENCE_THRESHOLD, CIRCLE_CONF_THRESHOLD,
 )
-from vision.camera import capture_frame_async
-from vision.circle_detector import DEFAULT_CAMERA_MATRIX
-from vision.pipeline import VisionPipeline
 
 
 class AlignState(BaseState):
@@ -52,18 +50,6 @@ class AlignState(BaseState):
         self._enter_position = None
         self._enter_alt: float = 0.0
 
-        # ---- 视觉流水线 (与 search.py 一致的 OpenCV 管道) ----
-        self._pipeline = VisionPipeline(
-            model_path=None,
-            yolo_conf=YOLO_CONFIDENCE_THRESHOLD,
-            circle_conf_threshold=CIRCLE_CONF_THRESHOLD,
-        )
-        # 相机内参 — 用于 pixel→NED
-        self._fx = float(DEFAULT_CAMERA_MATRIX[0, 0])
-        self._fy = float(DEFAULT_CAMERA_MATRIX[1, 1])
-        self._cx = float(DEFAULT_CAMERA_MATRIX[0, 2])
-        self._cy = float(DEFAULT_CAMERA_MATRIX[1, 2])
-
     # ------------------------------------------------------------------
     # 生命周期
     # ------------------------------------------------------------------
@@ -71,64 +57,24 @@ class AlignState(BaseState):
     async def enter(self, interface):
         await super().enter(interface)
 
+        # ---- 启用系统层视觉 ----
+        interface.shared["vision_enabled"] = True
+        interface.shared["vision_mode"] = "yolo+opencv"
+        interface.shared["vision_source"] = self.name
+
         # 记录进入位置
         pos = await interface.get_position_ned()
         self._enter_position = pos
         self._enter_alt = await interface.get_altitude()
 
-        # 自行检测目标 — VisionPipeline (YOLO → Canny → Contour+fitEllipse)
-        try:
-            frame = await capture_frame_async()
-            alt = await interface.get_altitude()
-            results = self._pipeline.process_frame(frame, alt_rel_m=alt)
-
-            # 筛选匹配 15cm/20cm 的最近有效圆
-            best, best_dist = None, float('inf')
-            for r in results:
-                if not r["edge_success"]:
-                    continue
-                dia_cm = r["diameter_m"] * 100
-                if not (abs(dia_cm - 15) < EPSILON_DIAMETER_CM
-                        or abs(dia_cm - 20) < EPSILON_DIAMETER_CM):
-                    continue
-                circle = r["circle"]
-                z_c = alt - BUCKET_HEIGHT_M
-                if z_c <= 0:
-                    continue
-                e = (circle.cx_px - self._cx) * z_c / self._fx
-                n = -(circle.cy_px - self._cy) * z_c / self._fy
-                d = n**2 + e**2
-                if d < best_dist:
-                    best_dist = d
-                    best = {"ned_offset": (n, e), "cx_px": circle.cx_px,
-                            "cy_px": circle.cy_px, "diameter_m": r["diameter_m"]}
-
-            if best is None:
-                self.error = "未检测到 15cm/20cm 目标桶"
-                print(f"[粗对准] 错误: {self.error}")
-                return
-
-            self._target = best
-            print(f"[粗对准] 目标 NED 偏移: "
-                  f"N({best['ned_offset'][0]:.3f}) E({best['ned_offset'][1]:.3f}) "
-                  f"米, dia={best['diameter_m']*100:.1f}cm")
-
-        except Exception as e:
-            self.error = f"视觉检测失败: {e}"
-            print(f"[粗对准] 错误: {self.error}")
-            return
-
-        # 初始位置 setpoint
-        n, e = self._target["ned_offset"]
-        dn, de = self._rotate_offset(n, e, interface.FIELD_YAW_DEG)
-        sp = PositionNedYaw(
-            self._enter_position.north_m + dn,
-            self._enter_position.east_m + de,
-            -self._enter_alt, interface.get_yaw())
-        interface.update_setpoint(sp)
-
-        self._phase = "transit"
-        print("[粗对准] 进入 transit (位置控制)")
+        # 从系统层获取初始目标检测
+        await self._try_lock_target(interface)
+        if self._target is not None:
+            self._publish_setpoint(interface)
+            self._phase = "transit"
+            print("[粗对准] 进入 transit (位置控制)")
+        else:
+            print("[粗对准] 等待系统层视觉结果...")
 
     async def execute(self, interface):
         if self.error:
@@ -139,6 +85,15 @@ class AlignState(BaseState):
             self.error = "粗对准超时"
             print("[粗对准] 超时退出")
             return ExecutionResult(done=True)
+
+        # ---- 重试初始目标锁定 ----
+        if self._target is None:
+            await self._try_lock_target(interface)
+            if self._target is not None:
+                self._publish_setpoint(interface)
+                self._phase = "transit"
+                print("[粗对准] 目标已锁定, 进入 transit")
+            return ExecutionResult()
 
         # ---- 下游链编排 ----
         if self._chain_step == "descend":
@@ -163,34 +118,8 @@ class AlignState(BaseState):
             self.is_completed = True
             return ExecutionResult(done=True)
 
-        # ---- 视觉跟踪 — VisionPipeline (YOLO → Canny → Contour+fitEllipse) ----
-        try:
-            frame = await capture_frame_async()
-            alt = await interface.get_altitude()
-            results = self._pipeline.process_frame(frame, alt_rel_m=alt)
-
-            if results:
-                t_n, t_e = self._target["ned_offset"]
-                best_match, best_dist = None, float('inf')
-                for r in results:
-                    if not r["edge_success"]:
-                        continue
-                    circle = r["circle"]
-                    z_c = alt - BUCKET_HEIGHT_M
-                    if z_c <= 0:
-                        continue
-                    e = (circle.cx_px - self._cx) * z_c / self._fx
-                    n = -(circle.cy_px - self._cy) * z_c / self._fy
-                    d = (n - t_n)**2 + (e - t_e)**2
-                    if d < best_dist:
-                        best_dist = d
-                        best_match = {"ned_offset": (n, e)}
-
-                if best_match and best_dist < 1.0:
-                    self._target["ned_offset"] = best_match["ned_offset"]
-
-        except Exception as e:
-            print(f"[粗对准] 视觉异常: {e}")
+        # ---- 视觉跟踪: 从系统层更新目标偏移 ----
+        await self._track_target(interface)
 
         # ---- 阶段分发 ----
         if self._phase == "transit":
@@ -241,6 +170,75 @@ class AlignState(BaseState):
     async def exit(self, interface):
         interface.clear_velocity()
         await super().exit(interface)
+
+    # ------------------------------------------------------------------
+    # 视觉 (系统层)
+    # ------------------------------------------------------------------
+
+    async def _try_lock_target(self, interface) -> bool:
+        """从 shared 读取圆检测结果, 匹配 15cm/20cm, 锁定目标。"""
+        circles = interface.shared.get("latest_circles", [])
+        if not circles:
+            return False
+
+        alt = await interface.get_altitude()
+        best, best_dist = None, float('inf')
+        for r in circles:
+            if not r["edge_success"]:
+                continue
+            dia_cm = r["diameter_m"] * 100
+            if not (abs(dia_cm - 15) < EPSILON_DIAMETER_CM
+                    or abs(dia_cm - 20) < EPSILON_DIAMETER_CM):
+                continue
+            circle = r["circle"]
+            off_n, off_e = pixel_to_ned_offset(circle.cx_px, circle.cy_px, alt)
+            d = off_n**2 + off_e**2
+            if d < best_dist:
+                best_dist = d
+                best = {"ned_offset": (off_n, off_e),
+                        "cx_px": circle.cx_px,
+                        "cy_px": circle.cy_px,
+                        "diameter_m": r["diameter_m"]}
+
+        if best is not None:
+            self._target = best
+            print(f"[粗对准] 目标 NED 偏移: "
+                  f"N({best['ned_offset'][0]:.3f}) E({best['ned_offset'][1]:.3f}) "
+                  f"米, dia={best['diameter_m']*100:.1f}cm")
+            return True
+        return False
+
+    async def _track_target(self, interface):
+        """从 shared 更新目标偏移 (匹配距离最近检测)。"""
+        circles = interface.shared.get("latest_circles", [])
+        if not circles:
+            return
+
+        alt = await interface.get_altitude()
+        t_n, t_e = self._target["ned_offset"]
+        best_match, best_dist = None, float('inf')
+        for r in circles:
+            if not r["edge_success"]:
+                continue
+            circle = r["circle"]
+            off_n, off_e = pixel_to_ned_offset(circle.cx_px, circle.cy_px, alt)
+            d = (off_n - t_n)**2 + (off_e - t_e)**2
+            if d < best_dist:
+                best_dist = d
+                best_match = {"ned_offset": (off_n, off_e)}
+
+        if best_match and best_dist < 1.0:
+            self._target["ned_offset"] = best_match["ned_offset"]
+
+    def _publish_setpoint(self, interface):
+        """根据当前目标偏移发出初始位置 setpoint。"""
+        n, e = self._target["ned_offset"]
+        dn, de = self._rotate_offset(n, e, interface.FIELD_YAW_DEG)
+        sp = PositionNedYaw(
+            self._enter_position.north_m + dn,
+            self._enter_position.east_m + de,
+            -self._enter_alt, interface.get_yaw())
+        interface.update_setpoint(sp)
 
     # ------------------------------------------------------------------
     # 工具

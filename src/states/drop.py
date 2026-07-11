@@ -15,9 +15,6 @@ from .base_state import BaseState, ExecutionResult
 from .post_drop_nav import PostDropNavState
 from .recon import ReconState
 from .align_precise import _compute_preset_points
-from config import YOLO_CONFIDENCE_THRESHOLD, CIRCLE_CONF_THRESHOLD
-from vision.camera import capture_frame_async
-from vision.pipeline import VisionPipeline
 
 
 class DropState(BaseState):
@@ -29,17 +26,14 @@ class DropState(BaseState):
         self._nav_done = False       # PostDropNav 是否已完成
         self._dropped = False        # 是否已释放舵机
         self._drop_attempts = 0      # 投放尝试次数
+        self._no_vision_count = 0    # 无视觉数据计数 (SITL 回退)
 
-        # 视觉流水线
-        self._pipeline = None
-        try:
-            self._pipeline = VisionPipeline(
-                model_path=None,
-                yolo_conf=YOLO_CONFIDENCE_THRESHOLD,
-                circle_conf_threshold=CIRCLE_CONF_THRESHOLD,
-            )
-        except Exception as e:
-            print(f"[投放] VisionPipeline 初始化失败: {e}", flush=True)
+    async def enter(self, interface):
+        await super().enter(interface)
+        # ---- 启用系统层视觉 ----
+        interface.shared["vision_enabled"] = True
+        interface.shared["vision_mode"] = "yolo+opencv"
+        interface.shared["vision_source"] = self.name
 
     async def execute(self, interface):
         # ═══ 阶段1: 视觉验证 + 舵机释放 ═══
@@ -85,27 +79,23 @@ class DropState(BaseState):
     # ------------------------------------------------------------------
     async def _check_drop_zone(self, interface) -> bool:
         """视觉验证桶口是否进入预设投放圆。返回 True 表示可投放。"""
-        if self._pipeline is None:
-            # 无视觉时直接放行 (SITL 模式)
-            print("[投放] 无视觉管道, 直接投放", flush=True)
-            return True
-
-        try:
-            alt = await interface.get_altitude()
-            frame = await capture_frame_async()
-            results = self._pipeline.process_frame(frame, alt_rel_m=alt)
-        except Exception as e:
-            print(f"[投放] 视觉检测异常: {e}", flush=True)
+        circles = interface.shared.get("latest_circles", [])
+        if not circles:
+            self._no_vision_count += 1
+            if self._no_vision_count > 50:   # SITL 回退: 2.5s 无数据 → 放行
+                print("[投放] 无视觉数据, SITL 模式放行", flush=True)
+                return True
             return False
+        self._no_vision_count = 0
 
+        alt = await interface.get_altitude()
         # 计算当前高度预设投放点 + 范围圆半径
         b1, b2, zone_radius_px = _compute_preset_points(alt)
-        # bottle1→B1, bottle2→B2
         use_b1 = (self.bottle_index == 1)
         preset_px, preset_py = b1 if use_b1 else b2
 
         best_dist = float('inf')
-        for r in results:
+        for r in circles:
             if not r["edge_success"]:
                 continue
             circle = r["circle"]

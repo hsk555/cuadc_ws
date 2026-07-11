@@ -171,6 +171,7 @@ class MissionFSM:
                 self._stack.pop()
                 if self._stack:
                     await self._stack[-1].resume(self.interface)
+                    self._sync_vision_mode_change(vision_worker)
                 continue
 
             await asyncio.sleep(1.0 / FSM_LOOP_HZ)

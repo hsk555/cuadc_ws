@@ -213,6 +213,14 @@ class SearchState(BaseState):
         else:
             return await self._do_investigate(interface)
 
+    async def resume(self, interface: "PX4Interface"):
+        """链完成恢复巡逻 — 重新启用系统层视觉 (被中间状态退出时清零)。"""
+        await super().resume(interface)
+        interface.shared["vision_enabled"] = True
+        interface.shared["vision_mode"] = "yolo+opencv"
+        interface.shared["vision_source"] = self.name
+        print("[搜索] 恢复巡逻，重新启用系统层视觉", flush=True)
+
     async def exit(self, interface: "PX4Interface"):
         await interface.restore_cruise_speed(self._original_params)
         await super().exit(interface)

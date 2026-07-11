@@ -25,12 +25,11 @@ from .base_state import BaseState, ExecutionResult
 from config import (
     DROP_ALIGN_ALTITUDE_M,
     DROP_ZONE_DISTANCE_M,
-    BUCKET_HEIGHT_M,
+    BUCKET_HEIGHT_M, CAMERA_OFFSET_M,
+    YOLO_CONFIDENCE_THRESHOLD, CIRCLE_CONF_THRESHOLD,
 )
 from pid_velocity import VelocityPID
-from vision.camera import capture_frame_async
 from vision.circle_detector import DEFAULT_CAMERA_MATRIX
-from vision.pipeline import VisionPipeline
 
 
 # 相机内参 — 与 search.py 中 pixel_to_ned_offset 使用的值保持一致
@@ -49,7 +48,7 @@ def _compute_preset_points(alt_rel_m: float):
       B1 = 中心上方 5.6cm, B2 = 中心下方 5.6cm
       投放范围圆直径 = 6cm
     """
-    water_z = alt_rel_m - BUCKET_HEIGHT_M   # 相机到桶口距离
+    water_z = alt_rel_m + CAMERA_OFFSET_M - BUCKET_HEIGHT_M   # 相机到桶口距离
     if water_z <= 0:
         return (-1, -1), (-1, -1), 0
     offset_px = (WATER_BOTTLE_OFFSET_M * _FY) / water_z
@@ -64,7 +63,7 @@ def _pixel_to_ned(cx_px: float, cy_px: float, alt_rel_m: float):
 
     图像上方=场地北，图像右方=场地东。
     """
-    z_c = alt_rel_m - BUCKET_HEIGHT_M
+    z_c = alt_rel_m + CAMERA_OFFSET_M - BUCKET_HEIGHT_M
     if z_c <= 0:
         return (0.0, 0.0)
     dx = cx_px - _CX
@@ -77,8 +76,8 @@ def _pixel_to_ned(cx_px: float, cy_px: float, alt_rel_m: float):
 class AlignPreciseState(BaseState):
     """速度视觉伺服精细对准 + 角速度稳定判断。
 
-    从 shared["drop_targets"] 读取粗定位，下降至 2.5m
-    后用实时 YOLO 检测进行速度伺服:
+    从 shared["drop_targets"] 读取粗定位，下降至投放高度
+    后消费系统层视觉结果进行速度伺服 (有 1-2 帧滞后, PID 可容忍):
       - 距离 > PID_ENGAGE_DISTANCE_M: P 控制逼近
       - 距离 ≤ PID_ENGAGE_DISTANCE_M: PID 像素级精调
     对准完成后返回 done=True，由上游状态调度投放。
@@ -115,19 +114,17 @@ class AlignPreciseState(BaseState):
         self._pid_east = VelocityPID(
             kp=0.6, ki=0.15, kd=0.2, max_out=self.MAX_VEL)
 
-        # 视觉流水线（实时 YOLO 检测）
-        self._pipeline = VisionPipeline(
-            model_path=None,
-            yolo_conf=0.5,
-            circle_conf_threshold=0.3,
-        )
-
     # ------------------------------------------------------------------
     # 生命周期
     # ------------------------------------------------------------------
 
     async def enter(self, interface):
         await super().enter(interface)
+
+        # ---- 启用系统层视觉 ----
+        interface.shared["vision_enabled"] = True
+        interface.shared["vision_mode"] = "yolo+opencv"
+        interface.shared["vision_source"] = self.name
 
         # ---- 从 shared 读取粗定位目标 ----
         targets = interface.shared.get("drop_targets")
@@ -228,14 +225,9 @@ class AlignPreciseState(BaseState):
             print(f"[精细对准] 角速度获取失败: {e}")
             return ExecutionResult()
 
-        # ---- 2. 视觉检测 ----
-        try:
-            alt = await interface.get_altitude()
-            frame = await capture_frame_async()
-            results = self._pipeline.process_frame(frame, alt_rel_m=alt)
-        except Exception as e:
-            print(f"[精细对准] 视觉检测异常: {e}")
-            return ExecutionResult()
+        # ---- 2. 消费系统层视觉结果 ----
+        alt = await interface.get_altitude()
+        results = interface.shared.get("latest_circles", [])
 
         # 计算当前高度的预设投放点 B1/B2 + 投放范围圆半径
         b1, b2, zone_radius_px = _compute_preset_points(alt)
